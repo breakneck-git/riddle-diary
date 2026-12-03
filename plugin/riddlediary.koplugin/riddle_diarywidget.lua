@@ -2459,18 +2459,21 @@ end
 local TRAIN_NOTE = { strokes = texts.sign_strokes, size = texts.key_bigger, taken = texts.key_taken,
                      retry = texts.key_retry }
 
--- a training page ended: an accidental touch -> back to the sheet, nothing written; else signs.train (the key's drawings
--- from the controller: a sign in the key's reach would never fire, the key goes first). The N-th accepted -> the file
--- (atomic: the old samples live until the new are written), the book, the sheet with «Запомнил.»; the write failed ->
--- the book as it was, the training anew
+-- a training page ended (the seal's idle counts from it): an accidental touch -> back to the sheet, nothing written;
+-- else signs.train (the key's drawings from the controller: a sign in the key's reach would never fire, the key goes
+-- first). The N-th accepted -> the file (atomic: the old samples live until the new are written), the book, the sheet
+-- with «Запомнил.»; the write failed -> the book as it was, the training anew
 function Diary:trainPage(pg)
     local tr = self.training
+    -- the owner is at the diary: the seal's idle counts from this page (its timer anew); a seal already due closes
+    local ctl = self.controller
+    if ctl and not ctl:seal_touch() then return self:closeSigns("seal") end
+    self:armSeal()
     local _, _, w, h = self:sampleBox(pg)
     if png.tiny(w, h) then
         logger.info("riddle: sign training " .. tr.name .. " left (touch)")
         return self:openSigns("cancel")
     end
-    local ctl = self.controller
     local verdict, acc = signs.train(tr.acc, pg.strokes, { key = ctl and ctl.seal.drawings })
     logger.info(string.format("riddle: sign training %s %s n=%d", tr.name, verdict, #acc))
     if verdict ~= "saved" then

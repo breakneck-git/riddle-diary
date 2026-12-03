@@ -260,6 +260,25 @@ function T.test_seal_closes_training()
   t.eq(#d2.pushes, pushes, "во сне ничего не рисуется")
 end
 
+-- рисунок обучения — владелец у дневника: простой печати считается от него, как от отвеченной записи; без рисунков
+-- срок истекает как обычно
+function T.test_training_drawing_extends_seal()
+  local d = S.sealed({ key = true, minutes = 1 })
+  d.signs_dir, d.book = tmpdir(), {}
+  start_yes(d)
+  draw(d, SS.yes[1])
+  run(50)
+  draw(d, SS.yes[2])
+  run(50)
+  t.ok(d.controller.seal_open, "срок отсчитан от второго рисунка")
+  t.ok(d.training, "обучение идёт")
+  t.eq(#d.training.acc, 2)
+  run(15)
+  t.ok(not d.controller.seal_open, "без рисунков срок истёк")
+  t.eq(d.training, nil)
+  t.eq(#files(d.signs_dir), 0)
+end
+
 -- под закрытой печатью шпаргалка открывается, но без обучения: касание строки её закрывает
 function T.test_closed_seal_no_training()
   local d = open_diary()
