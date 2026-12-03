@@ -18,10 +18,11 @@ local TILT = 3
 local book_of = S.book
 
 function T.test_list_and_constants()
-  t.eq(table.concat(signs.LIST, ","), "up,down,square,bolt,night,yes")
+  t.eq(table.concat(signs.LIST, ","), "up,down,square,bolt,night,pin,yes,no,ask,maybe,thanks,wow")
   for _, name in ipairs(signs.LIST) do t.ok(signs.KIND[name], "вид знака " .. name) end
-  t.eq(signs.KIND.up, "control")
-  t.eq(signs.KIND.yes, "answer")
+  for _, name in ipairs({ "up", "down", "square", "bolt", "night" }) do t.eq(signs.KIND[name], "control", name) end
+  t.eq(signs.KIND.pin, "mode")
+  for _, name in ipairs({ "yes", "no", "ask", "maybe", "thanks", "wow" }) do t.eq(signs.KIND[name], "answer", name) end
   t.eq(signs.N, 3)
   t.eq(signs.K, 1.25)
   t.eq(signs.LIMIT_MIN, 1.5)
@@ -118,6 +119,14 @@ function T.test_thin_signs_by_span()
   local bbook = { wow = signs.entry({ bang, V.moved(bang, 2, 1.05, 20, 10), V.moved(bang, -2, 0.95, -10, 5) }) }
   local _, _, why = signs.detect(V.moved(bang, 0, 1, 40, 0), bbook)
   t.ok(why.wow, "«!» дошёл до облака")
+end
+
+-- «!» учили с точкой: черта без точки — не «!» (и не другой знак), с точкой — «!» (спека, «Решено» 8)
+function T.test_bang_dot_kept()
+  local book = book_of()
+  local bar = { S.wow[1][1] }
+  t.eq((signs.detect(V.moved(bar, 0, 1, 40, 0), book)), false, "«|» без точки")
+  t.eq((signs.detect(V.moved(S.wow[1], 0, 1, 40, 0), book)), "wow", "«!» с точкой")
 end
 
 -- две доли ≤ 1 — знака нет, в why — оба имени

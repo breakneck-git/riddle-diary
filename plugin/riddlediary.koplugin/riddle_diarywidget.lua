@@ -1531,9 +1531,14 @@ function Diary:onPageDone()
     -- diary's data. Its command runs in its turn in the queue, once the page's ink is gone (runControl). Signs are
     -- the owner's own samples (spec 2026-12-03-signs-v2, self.book): an untrained sign never fires. A sign of answer
     -- (signs.KIND) is a page all the same: past the rose and the touch check, it goes the page's way to the model, its
-    -- phrase instead of the PNG (spec 2026-12-03-signs-v2, «Решено» 10–11)
+    -- phrase instead of the PNG (spec 2026-12-03-signs-v2, «Решено» 10–11). The pin (a mode) opens the signs' sheet,
+    -- under any seal too: under a closed one the sheet shows no samples and trains nothing (openSigns)
     local sign = self:isSign(signs.detector(self.book), "sign", pg.strokes, record)
     local answer = sign and signs.KIND[sign] == "answer" and sign or nil
+    if sign and signs.KIND[sign] == "mode" then
+        self:queueMode("signs", pg, sign)
+        return
+    end
     if sign and not answer then
         self.queue[#self.queue + 1] = { kind = "control", sign = sign, top = top, page = pg }
         self:nextAnswer()
@@ -2411,18 +2416,40 @@ function Diary:openSigns(why, note)
         end
         local h = self:paintText(texts.signs_head, top)
         top = h.y + h.h + self:halfLine()
+        -- a trained sign's first sample in a square of a line's height at the row's right, the seal open or none (the
+        -- samples are the owner's data); the rows' text keeps clear of it under any seal (one layout)
+        local ctl = self.controller
+        local show = not ctl or ctl.seal_open
+        local side = 2 * self:halfLine()
+        local text_w = self.w - 2 * CFG.margin - side - self:halfLine()
         local rects, names = {}, {}
         for i, name in ipairs(signs.LIST) do
             local s = texts.signs[name]
-            local state = self.book and self.book[name] and texts.sign_trained
-                or string.format(texts.sign_untrained, s.shape)
-            local r = self:paintText(s.label .. " — " .. state, top)
+            local e = self.book and self.book[name]
+            local state = e and texts.sign_trained or string.format(texts.sign_untrained, s.shape)
+            local r = self:paintText(s.label .. " — " .. state, top, { maxw = text_w })
+            if e and show then
+                self:paintSample(e.drawings[1], { x = self.w - CFG.margin - side, y = r.y, w = side, h = side })
+            end
             rects[i], names[i] = { x = 0, y = r.y, w = self.w, h = r.h }, name
             top = r.y + r.h
         end
         self.cheat = { rects = rects, names = names }
     end)
     logger.info("riddle: signs open (" .. tostring(why) .. ")")
+end
+
+-- a sign's drawing (a list of strokes { p }) fitted into the square rect, its aspect kept, centred, onto the canvas in
+-- the sample's ink (saveSample's pen). No refresh
+function Diary:paintSample(drawing, rect)
+    local x0, y0, x1, y1 = glyph.frame(drawing)
+    if x0 == math.huge then return end
+    local pen = 2 -- stampSmall's dot
+    local k = (math.min(rect.w, rect.h) - pen) / math.max(x1 - x0, y1 - y0, 1)
+    local cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    local mx, my = rect.x + (rect.w - pen) / 2, rect.y + (rect.h - pen) / 2
+    local function at(x, y) return math.floor(mx + (x - cx) * k), math.floor(my + (y - cy) * k) end
+    for _, st in ipairs(drawing) do ink.polyline(self.canvas, st.p, BLACK, stampSmall, at) end
 end
 
 -- why as closeStatus: "touch" | "seal" -> back to the diary; "sleep" | "exit" -> nothing drawn. The training's accepted

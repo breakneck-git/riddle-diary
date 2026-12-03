@@ -333,6 +333,85 @@ function T.test_answer_sign_during_inflight_refused()
   t.eq(d.inflight, 1)
 end
 
+-- обученная булавка открывает шпаргалку — при открытой печати и под закрытой (спека, «Решено» 3, 10); модели нет
+function T.test_pin_opens_cheatsheet()
+  for _, open in ipairs({ true, false }) do
+    local d = open_diary()
+    d.controller.seal.open = open
+    d.book = SS.book()
+    local s = spy(d)
+    draw(d, SS.pin[2])
+    local label = open and "открытая печать" or "закрытая печать"
+    t.ok(d.cheat, "шпаргалка: " .. label)
+    t.eq(#s.got, 0, "модели нет: " .. label)
+    t.eq(count("riddle: signs open (pin)"), 1, table.concat(S.LOG, "\n"))
+    t.eq(d.controller.seal_open, open, "печать прежняя: " .. label)
+  end
+end
+
+-- шпаргалка: первый образец обученного знака справа в его строке — только при открытой печати; под закрытой — только
+-- подписи (спека, «Решено» 3)
+function T.test_cheatsheet_samples_only_open_seal()
+  for _, open in ipairs({ true, false }) do
+    local d = open_diary()
+    d.controller.seal.open = open
+    d.book = SS.book({ "up", "pin", "yes" })
+    local calls = {}
+    d.paintSample = function(_, drawing, rect) calls[#calls + 1] = { drawing = drawing, rect = rect } end
+    open_cheat(d)
+    for _, name in ipairs(signs.LIST) do
+      t.ok(painted_prefix(d, texts.signs[name].label), "подпись " .. name)
+    end
+    if open then
+      t.eq(#calls, 3, "по образцу на обученный знак")
+      for i, name in ipairs({ "up", "pin", "yes" }) do
+        local c, r = calls[i], row(d, name)
+        t.eq(c.drawing, d.book[name].drawings[1], "первый образец " .. name)
+        t.eq(c.rect.y, r.y, "в строке " .. name)
+        t.eq(c.rect.w, c.rect.h, "квадрат")
+        t.ok(c.rect.x + c.rect.w <= d.w and c.rect.x > d.w / 2, "справа на странице " .. name)
+      end
+    else
+      t.eq(#calls, 0, "под закрытой печатью рисунков нет")
+    end
+  end
+end
+
+-- образец вписан в свой квадрат (сторона чётная и нечётная): ни одна точка чернил не выходит за него, чернила есть
+function T.test_paint_sample_fits_square()
+  local d = open_diary()
+  for _, rect in ipairs({ { x = 600, y = 300, w = 52, h = 52 }, { x = 601, y = 301, w = 51, h = 51 } }) do
+    for _, name in ipairs(signs.LIST) do
+      local dots = {}
+      d.canvas = { paintRect = function(_, x, y, w, h) dots[#dots + 1] = { x, y, w, h } end }
+      d:paintSample(SS[name][1], rect)
+      t.ok(#dots > 0, "чернила " .. name)
+      for _, p in ipairs(dots) do
+        t.ok(p[1] >= rect.x and p[2] >= rect.y and p[1] + p[3] <= rect.x + rect.w and p[2] + p[4] <= rect.y + rect.h,
+          string.format("%s: точка %d,%d вне квадрата %d", name, p[1], p[2], rect.w))
+      end
+    end
+  end
+end
+
+-- каждый знак‑ответ уходит модели своим именем, без PNG
+function T.test_each_answer_sign_text()
+  local answers = {}
+  for _, name in ipairs(signs.LIST) do
+    if signs.KIND[name] == "answer" then answers[#answers + 1] = name end
+  end
+  t.eq(table.concat(answers, ","), "yes,no,ask,maybe,thanks,wow")
+  for _, name in ipairs(answers) do
+    local d = open_diary()
+    d.book = SS.book()
+    local s = spy(d)
+    draw(d, SS[name][2])
+    t.eq(#s.got, 1, "страница ушла модели: " .. name)
+    t.eq(type(s.got[1]) == "table" and s.got[1].sign, name)
+    t.eq(s.samples, 0, "PNG не рисовался: " .. name)
+  end
+end
+
 -- в лог — имя, число, порог; ни одной координаты образцов
 function T.test_log_has_no_coordinates()
   local d = open_diary()

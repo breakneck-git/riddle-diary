@@ -168,14 +168,15 @@ local function whole(strokes)
   return #lists
 end
 
--- рисунок -> рамка его точек x0, y0, x1, y1 (x0 = math.huge — точек нет)
-local function frame(strokes)
+-- рисунок -> рамка его точек x0, y0, x1, y1 (x0 = math.huge — точек нет); и образец на шпаргалке (Diary:paintSample)
+function glyph.frame(strokes)
   local all = {}
   for _, s in ipairs(strokes) do
     for _, q in ipairs(pen.points(s)) do all[#all + 1] = q end
   end
   return pen.bounds(all)
 end
+local frame = glyph.frame
 
 -- рисунок -> меньшая сторона его рамки, px (0 — точек нет): мера размера ключа и треугольника
 local function side(strokes)

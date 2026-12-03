@@ -9,10 +9,12 @@ local glyph = require("riddle.glyph")
 local signs = {}
 
 -- знаки в порядке строки лога и шпаргалки
-signs.LIST = { "up", "down", "square", "bolt", "night", "yes" }
--- вид знака: управление устройством (riddle.control) или ответ — странице уходит текст вместо PNG (Diary:onPageDone)
+signs.LIST = { "up", "down", "square", "bolt", "night", "pin", "yes", "no", "ask", "maybe", "thanks", "wow" }
+-- вид знака (Diary:onPageDone): управление устройством (riddle.control); режим — булавка открывает шпаргалку; ответ —
+-- странице уходит текст вместо PNG
 signs.KIND = { up = "control", down = "control", square = "control", bolt = "control", night = "control",
-               yes = "answer" }
+               pin = "mode",
+               yes = "answer", no = "answer", ask = "answer", maybe = "answer", thanks = "answer", wow = "answer" }
 -- образцов на знак (обучение на шпаргалке)
 signs.N = 3
 -- порог знака: K × наибольшее расстояние образца до остальных, не ниже LIMIT_MIN и не выше LIMIT_MAX. Не glyph.DIST
