@@ -4,6 +4,7 @@
 local t = require("t")
 local stand = require("seal_stand")
 local controller = require("riddle.controller")
+local TF = require("fixtures.triangle_strokes")
 local json = require("dkjson")
 
 local clock, timeline, LOG = 0, {}, {}
@@ -117,6 +118,7 @@ local function widget(o)
     canvas = bb_stub, tasks = {}, queue = {}, asks = {}, inflight = 0, strokes = {}, epoch = 0, w = 758, h = 1024,
     prompt = { rect = { x = 0, y = 0, w = 0, h = 0 } },
     face_answer = { ftsize = { getHeightAndAscender = function() return 52, 40 end } },
+    face_prompt = { ftsize = { getHeightAndAscender = function() return 52, 40 end } },
     stats = { frames = 0, frame_us = 0, frame_us_max = 0, sink_ticks = 0, sink_us = 0, sink_us_max = 0,
               ans_steps = 0, ans_us_max = 0, grey_px = 0, lost_ink = 0 },
   }
@@ -127,6 +129,10 @@ local function widget(o)
   d.penNear = function() return false end
   d.countLostInk = function() return 0 end
   d.saveSample = function() return "/tmp/page.png" end
+  -- страница состояния: без экрана; из фактов устройства нужна только связь (остальные — «—»)
+  d.push = nop
+  d.paintText = function(_, _, top) return { x = 0, y = top, w = 100, h = 40 } end
+  d.statusSources = function() return { net = function() return "up" end } end
   d.responder = function(png, cb) d:respond(png, cb) end
   return d
 end
@@ -138,7 +144,7 @@ local function open_diary(env)
   local sys = fake_sys()
   local d
   local stubs = {
-    ["riddle.app"] = { new_controller = function() return {} end, hosts = function() return {} end },
+    ["riddle.app"] = { new_controller = function() return { on_sleep = nop } end, hosts = function() return {} end },
     ["riddle.memory"] = { open = function() return {} end },
     ["riddle.llm"] = { providers = function() return {} end },
     ["riddle.http"] = {},
@@ -171,6 +177,17 @@ local function write(d)
   d:penMove(220, 340)
   d:penMove(380, 330)
   d:penUp()
+end
+
+-- знак пером по точкам фикстуры; hold — сколько перо стоит на бумаге в конце штриха
+local function draw(d, strokes, hold)
+  for _, st in ipairs(strokes) do
+    local p = st.p
+    d:penDown(p[1], p[2])
+    for i = 3, #p, 2 do d:penMove(p[i], p[i + 1]) end
+    run(hold)
+    d:penUp()
+  end
 end
 
 -- дописать страницу и получить ответ модели; ответ остаётся на экране (последний ждёт касания)
@@ -267,6 +284,55 @@ function T.test_retry_survives_a_wiped_page()
   run(10)
   t.eq(d.runner:busy(), "sync", table.concat(LOG, "\n"))
   t.eq(count("riddle: sync start (stale)"), 2)
+end
+
+-- треугольник при идущем sync: пока тают его чернила, он стоит в очереди — это не затишье (ревью a86cea1: повтор
+-- занимал runner раньше страницы состояния, и проба модели пропускалась). Попадёт ли опрос затишья в это окно, зависит
+-- от того, когда перо поднято: перебран весь период опроса
+function T.test_triangle_during_sync_probes_first_and_syncs_after()
+  for tenth = 0, 14 do
+    local d, sys = open_diary{ last_ok = nil }
+    run(1)
+    draw(d, TF.equilateral, tenth / 10)
+    for _ = 1, 100 do
+      if d.status then break end
+      run(0.5)
+    end
+    local at = "перо поднято через " .. tenth / 10 .. " с: " .. table.concat(LOG, "\n")
+    t.ok(d.status, at)
+    t.eq(count("riddle: probe skipped"), 0, at)
+    t.eq(d.runner:busy(), "probe", at)
+    sys.reply(#sys.procs, { result = "ok" })
+    run(10)
+    t.eq(count("riddle: probe done"), 1, at)
+    t.eq(count("riddle: sync start"), 1, "пока страница открыта, sync ждёт; " .. at)
+    d:penDown(300, 500) -- касание закрывает страницу
+    d:penUp()
+    run(10)
+    t.eq(d.status, nil, at)
+    t.eq(d.runner:busy(), "sync", "страница закрыта — sync идёт; " .. at)
+    t.eq(count("riddle: sync start (stale)"), 2, at)
+  end
+end
+
+-- перо отменяет второй sync (по сну), пока ожидание после первой отмены ещё висит: ожидание остаётся одно, и после
+-- неудачного повтора никто не запускает sync ещё раз
+function T.test_second_cut_while_waiting_leaves_one_wait()
+  local d, sys, plugin = open_diary{ last_ok = nil }
+  write(d)
+  d:onSuspend()
+  plugin:onSuspend()
+  t.eq(count("riddle: sync start (suspend)"), 1, table.concat(LOG, "\n"))
+  d:onResume()
+  write(d)
+  t.eq(count("riddle: worker sync cancelled"), 2)
+  answered(d, sys)
+  run(30)
+  t.eq(count("riddle: sync start (stale)"), 2, table.concat(LOG, "\n"))
+  sys.reply(#sys.procs, { seen = 0, updated = 0, err = "offline" })
+  run(60)
+  t.eq(count("riddle: sync stopped: offline"), 1)
+  t.eq(count("riddle: sync start (stale)"), 2, "второго ожидания нет: " .. table.concat(LOG, "\n"))
 end
 
 -- закрытый дневник повтор не запускает

@@ -652,12 +652,14 @@ function Diary:startSummary()
 end
 
 -- the pen cuts a running Notion read; it is asked again once quiet: on_idle(true), the plugin's stale check without
--- its once-a-minute pace. A page waiting for its answer with the runner still free (no link yet) is not quiet: the
--- answer would preempt the read at once
+-- its once-a-minute pace. Not quiet either: a page waiting for its answer with the runner still free (no link yet --
+-- the answer would preempt the read at once), and anything waiting its turn in the queue, a sign whose ink is still
+-- going (the read would take the runner from the status page's probe, the map's job)
 function Diary:cutSync()
     if not (self.runner and self.runner:busy() == "sync") then return end
     self.runner:cancel("sync")
-    self:whenQuiet("resync_task", function() self:callIdle(true) end, function() return self.inflight > 0 end)
+    self:whenQuiet("resync_task", function() self:callIdle(true) end,
+        function() return self.inflight > 0 or #self.queue > 0 end)
 end
 
 -- the pen and sleep kill the running followup: the runner does not call its on_done (riddle.worker
