@@ -198,10 +198,25 @@ function S.diary(extra)
   return d
 end
 
-function S.strokes_of(F, name)
+-- рисунок фикстуры (список штрихов { p = }) чернилами, уже растворёнными: очередь страницы не ждёт их
+function S.dissolved(strokes)
   local out = {}
-  for i, s in ipairs(F[name]) do out[i] = { p = s.p, lvl = Diary.CFG.dissolve.steps } end
+  for i, st in ipairs(strokes) do out[i] = { p = st.p, lvl = Diary.CFG.dissolve.steps } end
   return out
+end
+
+function S.strokes_of(F, name) return S.dissolved(F[name]) end
+
+-- печать по своим правилам raw (config.parse_seal), ключ — буква «а» фикстуры треугольника; страница-ключ открыла её.
+-- Часы контроллера — часы стенда плюс S.slept (сон уводит их вперёд, таймеры во сне не идут)
+function S.sealed(raw)
+  local TF = require("fixtures.triangle_strokes")
+  S.slept = 0
+  local d = S.diary({ cfg = { seal = stand.rules(raw) }, load_key = function() return { TF.letter_a, TF.letter_a } end,
+                      now = function() return 1000 + math.floor(S.clock) + S.slept end })
+  S.page_done(d, S.strokes_of(TF, "letter_a"))
+  assert(d.controller.seal_open, "ключ открыл печать")
+  return d
 end
 
 function S.page_done(d, strokes)

@@ -61,14 +61,15 @@ function T.test_invitation_layer_dropped_only_by_fade_reset_close()
 end
 
 -- и карта мародёров, и страница состояния: их открывает знак пером (приглашение уже растворяется), закрывает — чистая
--- страница с новым приглашением (план карты, раздел 2, «Закрытие»; план состояния, Task 5) — backToDiary
+-- страница с новым приглашением (план карты, раздел 2, «Закрытие»; план состояния, Task 5) — backToDiary. Страница
+-- состояния, шпаргалка знаков и страница обучения — через modeScreen (план знаков v2, Task 3)
 function T.test_reset_page_only_on_sleep_and_wake()
   local c = {}
   for _, needle in ipairs({ ":resetPage()", ":resetPage(keep)" }) do
     for _, fname in ipairs(callers(WIDGET, needle)) do c[#c + 1] = fname end
   end
   table.sort(c)
-  t.eq(table.concat(c, ","), "backToDiary,onResume,onSuspend,openMap,openStatus")
+  t.eq(table.concat(c, ","), "backToDiary,modeScreen,onResume,onSuspend,openMap")
 end
 
 function T.test_resume_brings_invitation_back()

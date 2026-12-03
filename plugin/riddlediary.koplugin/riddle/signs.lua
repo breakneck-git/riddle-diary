@@ -9,7 +9,10 @@ local glyph = require("riddle.glyph")
 local signs = {}
 
 -- знаки в порядке строки лога и шпаргалки
-signs.LIST = { "up", "down", "square", "bolt", "night" }
+signs.LIST = { "up", "down", "square", "bolt", "night", "yes" }
+-- вид знака: управление устройством (riddle.control) или ответ — странице уходит текст вместо PNG (Diary:onPageDone)
+signs.KIND = { up = "control", down = "control", square = "control", bolt = "control", night = "control",
+               yes = "answer" }
 -- образцов на знак (обучение на шпаргалке)
 signs.N = 3
 -- порог знака: K × наибольшее расстояние образца до остальных, не ниже LIMIT_MIN и не выше LIMIT_MAX. Не glyph.DIST
@@ -76,6 +79,24 @@ function signs.detect(strokes, book)
     return false, best, why
   end
   return hits[1] or false, best, why
+end
+
+-- обучение на шпаргалке: принятые рисунки (не меняются), новый рисунок, ctx { key = рисунки ключа печати | nil } ->
+-- вердикт, принятые после него. Вердикт: "strokes" | "size" | "taken" — ворота glyph.fits по мере знаков; "taken" —
+-- ещё рисунок в пороге ключа с запасом KEY_MARGIN (ключ проверяется первым и переключил бы печать); "retry" — не похож
+-- на принятые (размер уже проверил fits); иначе принят: "again" — нужен ещё, "saved" — набралось N
+function signs.train(acc, strokes, ctx)
+  local ok, why = glyph.fits(strokes, { measure = glyph.span, size = signs.SIZE })
+  if not ok then return why, acc end
+  local key = ctx and ctx.key
+  if key and glyph.match(strokes, key, { dist = glyph.DIST + signs.KEY_MARGIN, measure = glyph.span, size = 0 }) then
+    return "taken", acc
+  end
+  if #acc > 0 and not glyph.match(strokes, acc, { measure = glyph.span, size = 0 }) then return "retry", acc end
+  local acc2 = {}
+  for i, d in ipairs(acc) do acc2[i] = d end
+  acc2[#acc2 + 1] = strokes
+  return #acc2 < signs.N and "again" or "saved", acc2
 end
 
 -- книга -> распознаватель в контракте Diary:isSign (как riddle.triangle и riddle.rose): detect, CRITERIA, MAX_STROKES

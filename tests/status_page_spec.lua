@@ -14,7 +14,7 @@ local nop, Diary = S.nop, S.Diary
 local run, count, ctl, reply, healthy, diary = S.run, S.count, S.ctl, S.reply, S.healthy, S.diary
 local strokes_of, page_done, jobs_of, not_probe = S.strokes_of, S.page_done, S.jobs_of, S.not_probe
 local painted, painted_prefix, tmpdir, files = S.painted, S.painted_prefix, S.tmpdir, S.files
-local fake_light, NOW = S.fake_light, S.NOW
+local fake_light, NOW, dissolved, sealed = S.fake_light, S.NOW, S.dissolved, S.sealed
 -- образцы знаков v2 (план 2026-12-03-signs-v2): книга виджета в стенде — все знаки обучены
 local SS = require("fixtures.sign_samples")
 local signs = require("riddle.signs")
@@ -592,12 +592,6 @@ local function setting_diary()
   return d, writes
 end
 
-local function dissolved(strokes)
-  local out = {}
-  for i, s in ipairs(strokes) do out[i] = { p = s.p, lvl = Diary.CFG.dissolve.steps } end
-  return out
-end
-
 -- попытка знака — не сообщение: модель её не видит, ответ — фраза режима; страница со словами — обычный разговор
 function T.test_key_page_not_sent()
   local d, writes = setting_diary()
@@ -732,17 +726,8 @@ end
 
 -- Простой печати на карте и странице состояния (Notion 42213e60-bc8d-8131; владелец 2026-11-25: «да» — таймер идёт и
 -- там, по сроку печать закрыта, на экране чистая страница дневника). Часы контроллера идут с планировщиком, сон уводит
--- их вперёд (slept). Печать открывает страница-ключ, режим — знак пером. Ключ — «буква А», не роза (образец стенда —
+-- их вперёд (S.slept). Печать открывает страница-ключ, режим — знак пером. Ключ — «буква А», не роза (образец стенда —
 -- роза владельца: роза пером сдвинула бы печать, а не открыла карту)
-local slept = 0
-local function sealed(raw)
-  slept = 0
-  local d = diary({ cfg = { seal = stand.rules(raw) }, load_key = function() return { TF.letter_a, TF.letter_a } end,
-                    now = function() return 1000 + math.floor(S.clock) + slept end })
-  page_done(d, strokes_of(TF, "letter_a"))
-  t.ok(d.controller.seal_open, "ключ открыл печать")
-  return d
-end
 
 -- режим открывается в свою очередь — после приветствия ключа
 local function draw_sign(d, F, name)
@@ -811,7 +796,7 @@ function T.test_resume_after_idle_on_map()
   t.ok(d.map)
   local invites = d.invite
   d:onSuspend()
-  slept = 2 * 3600
+  S.slept = 2 * 3600
   d:onResume()
   t.eq(d.map, nil, "карты нет")
   t.ok(not d.controller.seal_open, "печать закрыта")

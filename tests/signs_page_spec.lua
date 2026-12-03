@@ -1,0 +1,338 @@
+-- Шпаргалка знаков и обучение (спека 2026-12-03-signs-v2, «Решено» 3–5, 10; план, Task 3): строка «Знаки ›» страницы
+-- состояния открывает шпаргалку, касание строки знака — обучение (три рисунка, файл знака, книга виджета), узнанный
+-- знак‑ответ уходит модели текстом. Стенд — tests/diary_stand.lua.
+local t = require("t")
+local S = require("diary_stand")
+local texts = require("riddle.texts")
+local signs = require("riddle.signs")
+local glyph = require("riddle.glyph")
+local status = require("riddle.status")
+local SS = require("fixtures.sign_samples")
+local TF = require("fixtures.triangle_strokes")
+local RF = require("fixtures.rose_strokes")
+
+local run, count, diary, page_done = S.run, S.count, S.diary, S.page_done
+local painted, painted_prefix, tmpdir, files = S.painted, S.painted_prefix, S.tmpdir, S.files
+local dissolved, not_probe = S.dissolved, S.not_probe
+
+local YES_DRAW = "Нарисуй «да / ок / готово / сделано» — 1 из 3"
+
+local function tap(d, x, y)
+  d:penDown(x, y)
+  d:penUp()
+end
+
+local function tap_rect(d, r) tap(d, r.x + math.floor(r.w / 2), r.y + math.floor(r.h / 2)) end
+
+-- печать открыта, каталог знаков свой, книга пуста
+local function open_diary()
+  local d = diary()
+  d.controller.seal.open = true
+  d.signs_dir = tmpdir()
+  d.book = {}
+  return d
+end
+
+local function open_status(d)
+  page_done(d, S.strokes_of(TF, "equilateral"))
+  run(30) -- режим — в свою очередь, после фразы на экране (приветствие ключа)
+  assert(d.status, "страница состояния")
+end
+
+local function open_cheat(d)
+  open_status(d)
+  tap_rect(d, d.status.signs_rect)
+  assert(d.cheat, "шпаргалка")
+end
+
+local function row(d, name)
+  for i, n in ipairs(d.cheat.names) do if n == name then return d.cheat.rects[i] end end
+  error("нет строки " .. name)
+end
+
+local function start_yes(d)
+  open_cheat(d)
+  tap_rect(d, row(d, "yes"))
+end
+
+local function draw(d, strokes)
+  page_done(d, dissolved(strokes))
+  run(1)
+end
+
+-- страница, ушедшая responder'у: { sign = } или путь PNG; saveSample — сколько раз звался
+local function spy(d)
+  local s = { got = {}, samples = 0 }
+  d.responder = function(page) s.got[#s.got + 1] = page end
+  local save = d.saveSample
+  d.saveSample = function(...) s.samples = s.samples + 1 return save(...) end
+  return s
+end
+
+local function exists(path)
+  local f = io.open(path)
+  if f then f:close() end
+  return f ~= nil
+end
+
+local function overlap(a, b)
+  return a.y < b.y + b.h and b.y < a.y + a.h
+end
+
+local T = {}
+
+function T.test_status_row_opens_cheatsheet()
+  local d = open_diary()
+  open_status(d)
+  t.ok(painted(d, "Знаки ›"), table.concat(d.painted, " | "))
+  local pushes = #d.pushes
+  tap_rect(d, d.status.signs_rect)
+  t.eq(d.status, nil, "страница состояния закрыта")
+  t.ok(d.cheat, "шпаргалка")
+  t.ok(painted(d, "Знаки"), table.concat(d.painted, " | "))
+  for _, name in ipairs(signs.LIST) do
+    t.ok(painted_prefix(d, texts.signs[name].label), "строка " .. name)
+  end
+  t.eq(#d.cheat.rects, #signs.LIST)
+  t.eq(#d.pushes, pushes + 1, "один push: дневник не мелькает")
+  t.eq(d.pushes[#d.pushes], "full")
+  t.eq(count("riddle: signs open (status)"), 1, table.concat(S.LOG, "\n"))
+  local invites = d.invite
+  tap(d, 700, 1000)
+  t.eq(d.cheat, nil, "касание вне строк — назад в дневник")
+  t.eq(d.invite, invites + 1, "первая строка чистой страницы")
+  t.eq(#d.strokes, 0, "касание не оставило чернил")
+  t.eq(count("riddle: signs close (touch)"), 1)
+end
+
+-- срез 1 целиком: обучить ✓ на шпаргалке → нарисовать ✓ → модель получила «да»
+function T.test_train_yes_then_draw_reaches_model()
+  local d = open_diary()
+  d.devmode, d.rose_dir = true, tmpdir()
+  start_yes(d)
+  t.ok(d.training, "обучение")
+  t.eq(d.training.name, "yes")
+  t.ok(painted(d, YES_DRAW), table.concat(d.painted, " | "))
+  draw(d, SS.yes[1])
+  t.ok(painted(d, "Нарисуй «да / ок / готово / сделано» — 2 из 3"), table.concat(d.painted, " | "))
+  draw(d, SS.yes[2])
+  draw(d, SS.yes[3])
+  t.ok(exists(d.signs_dir .. "/yes.lua"), "файл знака записан")
+  t.ok(painted(d, "Запомнил."), table.concat(d.painted, " | "))
+  t.eq(d.training, nil)
+  t.ok(d.cheat, "снова шпаргалка")
+  t.ok(d.book.yes, "книга виджета")
+  t.ok(painted(d, texts.signs.yes.label .. " — " .. texts.sign_trained), table.concat(d.painted, " | "))
+  tap(d, 700, 1000)
+  t.eq(d.cheat, nil)
+  local s = spy(d)
+  draw(d, SS.yes[2])
+  t.eq(#s.got, 1, "страница ушла модели")
+  t.eq(type(s.got[1]), "table")
+  t.eq(s.got[1].sign, "yes")
+  t.eq(s.samples, 0, "PNG не рисовался")
+  t.eq(count("riddle: sign yes"), 1, table.concat(S.LOG, "\n"))
+end
+
+-- Review Focus 4: на странице обучения треугольник, роза, слово — отказ причиной; ни страницы состояния, ни карты, ни
+-- модели, ни файла штрихов devmode
+function T.test_training_page_never_other_modes()
+  local d = open_diary()
+  d.devmode, d.rose_dir = true, tmpdir()
+  start_yes(d)
+  local probes = S.jobs_of(d, "probe") -- проба модели страницы состояния, с которой пришли
+  local recorded = #files(d.rose_dir) -- треугольник, открывший страницу состояния
+  draw(d, S.strokes_of(TF, "equilateral"))
+  t.eq(d.status, nil, "треугольник не открыл страницу состояния")
+  t.ok(painted(d, texts.key_taken), table.concat(d.painted, " | "))
+  draw(d, S.strokes_of(RF, "rose_ccw"))
+  t.eq(d.map, nil, "роза не открыла карту")
+  local many = {}
+  for i = 1, glyph.MAX_STROKES + 1 do many[i] = { p = { 100 + i * 60, 300, 130 + i * 60, 500 } } end
+  draw(d, many)
+  t.ok(painted(d, "Не больше четырёх штрихов."), table.concat(d.painted, " | "))
+  run(120)
+  t.eq(not_probe(d), 0, "модель не звалась")
+  t.eq(S.jobs_of(d, "probe"), probes, "новой пробы нет")
+  t.eq(d.inflight, 0)
+  t.eq(#files(d.rose_dir), recorded, "страницы обучения файлом штрихов не пишутся")
+  t.ok(d.training, "обучение идёт")
+  t.eq(#d.training.acc, 0, "отказы не считаются")
+end
+
+function T.test_tiny_touch_leaves_training()
+  local d = open_diary()
+  start_yes(d)
+  draw(d, SS.yes[1])
+  d.page = { strokes = dissolved({ { p = { 300, 300, 304, 302 } } }), ink = { 300, 300, 304, 302 } }
+  d:onPageDone()
+  run(1)
+  t.eq(d.training, nil)
+  t.ok(d.cheat, "назад на шпаргалку")
+  t.eq(#files(d.signs_dir), 0, "файла нет")
+  t.eq(count("riddle: signs open (cancel)"), 1)
+end
+
+-- на время обучения шпаргалка не активна: касание в бывшей строке — штрих, не обучение другого знака и не выход
+function T.test_training_strokes_not_cheatsheet_taps()
+  local d = open_diary()
+  open_cheat(d)
+  local up = row(d, "up")
+  tap_rect(d, row(d, "yes"))
+  t.eq(d.cheat, nil)
+  d:penDown(up.x + 10, up.y + 10)
+  t.ok(d.cur, "штрих начат")
+  t.eq(d.training.name, "yes")
+end
+
+function T.test_write_failure_keeps_book()
+  local d = open_diary()
+  d.write_sign = function() return nil, "disk" end
+  start_yes(d)
+  for i = 1, signs.N do draw(d, SS.yes[i]) end
+  t.ok(painted(d, "Не вышло."), table.concat(d.painted, " | "))
+  t.eq(d.book.yes, nil, "книга прежняя")
+  t.ok(d.training, "обучение заново")
+  t.eq(#d.training.acc, 0)
+  t.eq(count("riddle: sign write failed disk"), 1, table.concat(S.LOG, "\n"))
+end
+
+-- строка модели переписана длинной ошибкой (3 строки): «Знаки ›» нарисована заново и не под ней
+function T.test_model_row_keeps_signs_row()
+  local d = open_diary()
+  local paint = d.paintText
+  d.paintText = function(self, text, top)
+    local r = paint(self, text, top)
+    r.h = 40 * math.ceil(#text / 60)
+    return r
+  end
+  open_status(d)
+  local before = 0
+  for _, s in ipairs(d.painted) do if s == "Знаки ›" then before = before + 1 end end
+  d.runner:done(nil, string.rep("ошибка ", 20))
+  local after = 0
+  for _, s in ipairs(d.painted) do if s == "Знаки ›" then after = after + 1 end end
+  local model = d.status.rects[status.MODEL_ROW]
+  t.ok(model.h >= 120, "строка модели в три строки: " .. model.h)
+  t.eq(after, before + 1, "строка «Знаки ›» перерисована")
+  t.ok(not overlap(d.status.signs_rect, model), "строки не пересекаются")
+  t.ok(d.status.signs_rect.y + d.status.signs_rect.h <= d.h, "на странице")
+end
+
+-- узнанный знак‑ответ минует розу и проверку случайного касания
+function T.test_answer_sign_skips_rose()
+  local d = open_diary()
+  d.book = SS.book()
+  local roses = 0
+  d.isRose = function() roses = roses + 1 return false end
+  local s = spy(d)
+  draw(d, SS.yes[1])
+  t.eq(roses, 0, "роза не проверялась")
+  t.eq(#s.got, 1)
+  t.eq(s.got[1].sign, "yes")
+end
+
+-- Review Focus 2: печать закрылась по простою или устройство уснуло посреди обучения — режим закрыт, принятые
+-- рисунки не записаны, на экране дневник
+function T.test_seal_closes_training()
+  local d = S.sealed({ key = true, minutes = 1 })
+  d.signs_dir, d.book = tmpdir(), {}
+  start_yes(d)
+  draw(d, SS.yes[1])
+  local invites = d.invite
+  run(60)
+  t.eq(d.training, nil)
+  t.eq(d.cheat, nil)
+  t.ok(not d.controller.seal_open, "печать закрыта")
+  t.eq(#files(d.signs_dir), 0, "файла нет")
+  t.eq(d.invite, invites + 1, "на экране дневник")
+  t.eq(count("riddle: signs close (seal)"), 1, table.concat(S.LOG, "\n"))
+
+  local d2 = open_diary()
+  start_yes(d2)
+  draw(d2, SS.yes[1])
+  local pushes = #d2.pushes
+  d2:onSuspend()
+  t.eq(d2.training, nil)
+  t.eq(d2.cheat, nil)
+  t.eq(#files(d2.signs_dir), 0)
+  t.eq(count("riddle: signs close (sleep)"), 1)
+  t.eq(#d2.pushes, pushes, "во сне ничего не рисуется")
+end
+
+-- под закрытой печатью шпаргалка открывается, но без обучения: касание строки её закрывает
+function T.test_closed_seal_no_training()
+  local d = open_diary()
+  d.controller.seal.open = false
+  open_cheat(d)
+  tap_rect(d, row(d, "yes"))
+  t.eq(d.training, nil)
+  t.eq(d.cheat, nil, "касание закрыло шпаргалку")
+end
+
+-- Review Focus 3: знак‑ответ, пока модель отвечает на прошлую страницу, — отказ «занят», как у страницы
+function T.test_answer_sign_during_inflight_refused()
+  local d = open_diary()
+  d.book = SS.book()
+  local s = spy(d)
+  d.inflight = 1
+  page_done(d, dissolved(SS.yes[1]))
+  local busy = (d.answer and d.answer.kind == "busy") or (d.queue[1] and d.queue[1].kind == "busy")
+  t.ok(busy, "отказ «занят»")
+  t.eq(#s.got, 0, "responder не звался")
+  t.eq(d.inflight, 1)
+end
+
+-- в лог — имя, число, порог; ни одной координаты образцов
+function T.test_log_has_no_coordinates()
+  local d = open_diary()
+  start_yes(d)
+  for i = 1, signs.N do draw(d, SS.yes[i]) end
+  t.eq(count("riddle: sign trained yes n=3 limit="), 1, table.concat(S.LOG, "\n"))
+  local nums = {}
+  for i = 1, signs.N do
+    for _, st in ipairs(SS.yes[i]) do
+      for _, v in ipairs(st.p) do nums[#nums + 1] = tostring(v) end
+    end
+  end
+  for _, line in ipairs(S.LOG) do
+    if line:find("sign", 1, true) then
+      for _, n in ipairs(nums) do
+        t.ok(not line:find("%f[%d]" .. n .. "%f[%D]"), "координата " .. n .. " в логе: " .. line)
+      end
+    end
+  end
+end
+
+-- шпаргалка и обучение — режим: ни синхронизации простоя, ни хвоста, пока они на экране; закрыта — как после ответа
+function T.test_no_idle_or_followup_while_signs_open()
+  local d = diary({ load_key = require("seal_stand").load_key })
+  d.signs_dir, d.book = tmpdir(), {}
+  local idles = 0
+  d.on_idle = function() idles = idles + 1 end
+  d.controller.deps.memory = {
+    use_persona = function() return true end, session = function() return 2, 1 end,
+    entries = function() return { { role = "owner", text = "запись" }, { role = "diary", text = "ответ" } } end,
+    set_summary = S.nop,
+  }
+  page_done(d, require("seal_stand").key_strokes(S.Diary.CFG.dissolve.steps)) -- страница-ключ: печать открыта
+  t.ok(d.followup_task, "хвост назначен до страницы")
+  d:openSigns("pin")
+  idles = 0
+  run(120)
+  t.eq(S.jobs_of(d, "summary"), 0, "пока шпаргалка открыта, хвост не стартует")
+  d:maybeIdle()
+  t.eq(idles, 0, "и синхронизация")
+  tap_rect(d, row(d, "yes"))
+  t.ok(d.training)
+  run(120)
+  d:maybeIdle()
+  t.eq(S.jobs_of(d, "summary"), 0, "и пока идёт обучение")
+  t.eq(idles, 0)
+  d:closeSigns("touch")
+  run(120)
+  t.eq(S.jobs_of(d, "summary"), 1, "закрыта: хвост ушёл")
+  t.ok(idles > 0, "как после ответа")
+end
+
+t.run(T)

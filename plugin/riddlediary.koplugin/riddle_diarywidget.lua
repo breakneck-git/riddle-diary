@@ -89,6 +89,7 @@ local triangle = require("riddle.triangle")
 local glyph = require("riddle.glyph")
 local signs = require("riddle.signs")
 local sign_book = require("riddle.sign_book")
+local file = require("riddle.file")
 local control = require("riddle.control")
 local status = require("riddle.status")
 local str = require("riddle.str")
@@ -181,7 +182,7 @@ local function rssKB()
 end
 
 -- queue entries that open a mode of the diary instead of an answer (Diary:queueMode, nextAnswer) -> the opener
-local MODES = { map = "openMap", status = "openStatus" }
+local MODES = { map = "openMap", status = "openStatus", signs = "openSigns" }
 
 -- the Kindle's IPv4 on the Wi-Fi (the status page): a short local command, no network (L3 of the plan)
 local IP_CMD = "/sbin/ip -4 -o addr show wlan0 2>/dev/null"
@@ -593,7 +594,8 @@ end
 function Diary:whenQuiet(slot, fn, hold)
     local function run()
         if self.cur or self.idle_task or (self.answer and self.answer.phase == "reveal")
-            or (self.runner and self.runner:busy()) or self.map or self.status or (hold and hold()) then
+            or (self.runner and self.runner:busy()) or self.map or self.status or self.cheat or self.training
+            or (hold and hold()) then
             self[slot] = self:schedule(CFG.followup_s, run)
             return
         end
@@ -724,6 +726,7 @@ end
 function Diary:onCloseWidget()
     self:closeMap("exit")
     self:closeStatus("exit")
+    self:closeSigns("exit")
     self:unhookInput()
     self:restoreAutosuspend()
     if self.restore_refresh then self.restore_refresh() end
@@ -756,6 +759,7 @@ function Diary:onSuspend()
     if not self.canvas then return end
     self:closeMap("sleep")
     self:closeStatus("sleep")
+    self:closeSigns("sleep")
     if self.controller then self.controller:on_sleep() end
     -- the plugin's sync on Suspend needs a free runner (main.lua); the summary is asked again after wake-up
     self:cancelSummary()
@@ -828,6 +832,8 @@ function Diary:armSeal()
             self:closeMap("seal")
         elseif self.status then
             self:closeStatus("seal")
+        elseif self.cheat or self.training then
+            self:closeSigns("seal")
         else
             self:wipeSealed()
         end
@@ -1254,9 +1260,32 @@ function Diary:penDown(x, y, tv)
         self:mapInkDown(x, y)
         return
     end
-    -- the status page: a touch closes it and leaves no ink (the diary as it was)
+    -- the status page: a touch closes it and leaves no ink (the diary as it was); its row «Знаки ›» opens the signs'
+    -- sheet instead, at once (one full refresh: the diary never shows in between)
     if self.status then
-        self:closeStatus("touch")
+        local r = self.status.signs_rect
+        if r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h then
+            self:closeStatus("signs")
+            self:openSigns("status")
+        else
+            self:closeStatus("touch")
+        end
+        return
+    end
+    -- the signs' sheet: a sign's row starts its training (the seal open or none: the samples are the owner's data), any
+    -- other touch -- or any under a closed seal -- goes back to the diary. No ink either way. While training the sheet is
+    -- gone (self.cheat nil): the pen draws
+    if self.cheat then
+        local name
+        for i, r in ipairs(self.cheat.rects) do
+            if y >= r.y and y < r.y + r.h then name = self.cheat.names[i] break end
+        end
+        local ctl = self.controller
+        if name and (not ctl or ctl.seal_open) then
+            self:startTraining(name)
+        else
+            self:closeSigns("touch")
+        end
         return
     end
     self.cur = { p = { x, y }, b = { x, y, x, y }, lvl = 0 }
@@ -1460,6 +1489,9 @@ function Diary:onPageDone()
         self:logRefresh("page")
         if self.test.n == 1 then self:testShot("silence") end
     end
+    -- a training page (the signs' sheet) goes to the training before anything: never the key, a sign, the model, nor a
+    -- stroke file (spec 2026-12-03-signs-v2, «Решено» 4, 13)
+    if self.training then return self:trainPage(pg) end
     -- a sign is not a message: the page reaches neither the model nor the memory, nobody answers it; its mode opens in
     -- its turn in the queue, after the answer in flight. The triangle first and under any seal (the status page shows
     -- nothing of the diary; owner: «во всех случаях»); a rose of the winds only under an open seal (plan of the map).
@@ -1497,20 +1529,23 @@ function Diary:onPageDone()
     end
     -- a sign of control (spec 2026-11-28-control-signs): under any seal, like the triangle -- the device, not the
     -- diary's data. Its command runs in its turn in the queue, once the page's ink is gone (runControl). Signs are
-    -- the owner's own samples (spec 2026-12-03-signs-v2, self.book): an untrained sign never fires
+    -- the owner's own samples (spec 2026-12-03-signs-v2, self.book): an untrained sign never fires. A sign of answer
+    -- (signs.KIND) is a page all the same: past the rose and the touch check, it goes the page's way to the model, its
+    -- phrase instead of the PNG (spec 2026-12-03-signs-v2, «Решено» 10–11)
     local sign = self:isSign(signs.detector(self.book), "sign", pg.strokes, record)
-    if sign then
+    local answer = sign and signs.KIND[sign] == "answer" and sign or nil
+    if sign and not answer then
         self.queue[#self.queue + 1] = { kind = "control", sign = sign, top = top, page = pg }
         self:nextAnswer()
         return
     end
-    if ctl and ctl.seal_open and self:isRose(pg.strokes) then
+    if not answer and ctl and ctl.seal_open and self:isRose(pg.strokes) then
         self:queueMode("map", pg, "rose")
         return
     end
     -- an accidental touch never reaches the model, even during the ponder (no refusal for it): no PNG, no answer,
     -- inflight unchanged; its ink dissolves as usual
-    if tiny then
+    if tiny and not answer then
         logger.info(string.format("riddle: page too small %dx%d -> skipped", w, h))
         self:maybeIdle() -- the sink may have found the ink gone while the page was still open
         return
@@ -1532,7 +1567,7 @@ function Diary:onPageDone()
         self.queue[#self.queue + 1] = { text = ctl:pick(ctl:texts("interrupted")), top = top, page = pg, kind = "interject" }
         self:nextAnswer()
     end
-    local sample = self:saveSample(pg)
+    local sample = answer and { sign = answer } or self:saveSample(pg)
     local epoch = self.epoch
     self.inflight = self.inflight + 1
     local function ask()
@@ -1878,7 +1913,7 @@ end
 -- full collect. Stops at the end of a GC cycle or at the next touch.
 function Diary:maybeIdle()
     if self.page or self.cur or #self.strokes > 0 or self.answer or #self.queue > 0 or self.inflight > 0 or self.map
-        or self.status then
+        or self.status or self.cheat or self.training then
         return
     end
     self:callIdle()
@@ -1943,11 +1978,16 @@ function Diary:isSign(mod, name, strokes, record)
     return ok
 end
 
+-- the signs' files: a field for the tests (like rose_dir), else on the device next to the seal's key
+function Diary:signsDir()
+    return self.signs_dir or (RIDDLE_DIR .. "/signs")
+end
+
 -- the signs' book (spec 2026-12-03-signs-v2): the owner's samples, a file per sign in signs_dir; a broken file -- that
 -- sign untrained, its name in the log (never its drawings)
 function Diary:loadBook()
     local broken
-    self.book, broken = sign_book.load(self.signs_dir or (RIDDLE_DIR .. "/signs"), signs.LIST)
+    self.book, broken = sign_book.load(self:signsDir(), signs.LIST)
     for _, name in ipairs(broken) do logger.info("riddle: sign file broken " .. name) end
 end
 
@@ -2237,8 +2277,6 @@ end
 -- Then the model's probe goes to the runner ("probe"): the page does not wait for it, its answer rewrites the model's
 -- row (startProbe). No link (the facts' net) -> «нет сети» at once; a busy runner -> what it is busy with, no probe
 function Diary:openStatus(why)
-    local followup = self.followup_task ~= nil
-    self:resetPage()
     local facts = status.collect(self:statusSources())
     local l = status.lines(facts)
     local ctl, model = self.controller, nil
@@ -2254,21 +2292,23 @@ function Diary:openStatus(why)
         end
         l.rows[status.MODEL_ROW] = status.model_line(model)
     end
-    local top = CFG.margin
-    for _, text in ipairs(l.head) do
-        local r = self:paintText(text, top)
-        top = r.y + r.h
-    end
-    top = top + math.floor(self.face_prompt.ftsize:getHeightAndAscender() / 2 + 0.5)
-    local rects = {}
-    for i, text in ipairs(l.rows) do
-        rects[i] = self:paintText(text, top)
-        top = rects[i].y + rects[i].h
-    end
-    local view = { facts = facts, rects = rects }
-    self.status = view
-    self:push(0, 0, self.w, self.h, "full")
-    if followup then self:scheduleFollowup() end
+    local view = { facts = facts }
+    self:modeScreen(function()
+        local top = CFG.margin
+        for _, text in ipairs(l.head) do
+            local r = self:paintText(text, top)
+            top = r.y + r.h
+        end
+        top = top + self:halfLine()
+        local rects = {}
+        for i, text in ipairs(l.rows) do
+            rects[i] = self:paintText(text, top)
+            top = rects[i].y + rects[i].h
+        end
+        view.rects = rects
+        self.status = view
+        self:statusSignsRow(top + self:halfLine())
+    end)
     logger.info("riddle: status open (" .. tostring(why) .. ")")
     if model and model.state == "checking" then self:startProbe(view) end
 end
@@ -2305,25 +2345,153 @@ function Diary:startProbe(view)
     end
 end
 
--- the open page's model row written again (status.model_line): its band whitened across the page, the new text at the
--- same top, a partial refresh of that band only. The row is the page's last: a longer text grows downwards freely
+-- the open page's model row written again (status.model_line): its band and the row «Знаки ›» under it whitened across
+-- the page, the new text at the same top, «Знаки ›» again under it, a partial refresh of that band only. The model's
+-- row is the facts' last: a longer text grows downwards freely, «Знаки ›» moves down with it
 function Diary:statusModelRow(model)
-    local r = self.status.rects[status.MODEL_ROW]
-    self.canvas:paintRect(0, r.y, self.w, r.h, WHITE)
+    local view = self.status
+    local r, sr = view.rects[status.MODEL_ROW], view.signs_rect
+    local bottom = sr and (sr.y + sr.h) or (r.y + r.h)
+    self.canvas:paintRect(0, r.y, self.w, bottom - r.y, WHITE)
     local nr = self:paintText(status.model_line(model), r.y)
-    self.status.rects[status.MODEL_ROW] = nr
-    self:push(0, r.y, self.w, math.max(r.h, nr.h), "ui")
+    view.rects[status.MODEL_ROW] = nr
+    local nb = self:statusSignsRow(nr.y + nr.h + self:halfLine())
+    self:push(0, r.y, self.w, math.max(bottom, nb) - r.y, "ui")
+end
+
+-- the status page's row «Знаки ›» at `top` (spec 2026-12-03-signs-v2, «Решено» 3): not one of the facts' rows; its touch
+-- target is its text and half a line around it (a touch anywhere else closes the page, as before) -> the text's bottom
+function Diary:statusSignsRow(top)
+    local r, pad = self:paintText(texts.status_signs, top), self:halfLine()
+    self.status.signs_rect = { x = r.x - pad, y = r.y - pad, w = r.w + 2 * pad, h = r.h + 2 * pad }
+    return r.y + r.h
+end
+
+-- half a line of the prompt's face: the gap between a page's blocks
+function Diary:halfLine()
+    return math.floor(self.face_prompt.ftsize:getHeightAndAscender() / 2 + 0.5)
+end
+
+-- a mode's page in place of the diary's: the page reset, paint() draws onto the clean canvas, one full refresh. The
+-- followup waiting for quiet goes on (resetPage drops its timer; whenQuiet waits while a mode is open)
+function Diary:modeScreen(paint)
+    local followup = self.followup_task ~= nil
+    self:resetPage()
+    paint()
+    self:push(0, 0, self.w, self.h, "full")
+    if followup then self:scheduleFollowup() end
 end
 
 -- why: "touch" | "seal" (the seal's idle rule, armSeal) -> back to the diary (backToDiary); "sleep" | "exit" -> nothing
--- drawn (the screensaver, KOReader own the screen). The model's probe goes with the page
+-- drawn (the screensaver, KOReader own the screen); "signs" -> nothing drawn (the signs' sheet takes the screen). The
+-- model's probe goes with the page
 function Diary:closeStatus(why)
     if not self.status then return end
     self.status = nil
     if self.runner then self.runner:cancel("probe") end
     logger.info("riddle: status close (" .. why .. ")")
+    if why == "sleep" or why == "exit" or why == "signs" then return end
+    self:backToDiary()
+end
+
+---------------------------------------------------------------------------
+-- the signs' sheet and training (spec 2026-12-03-signs-v2, «Решено» 3–5): a mode like the status page. The sheet is a
+-- row per sign (what it does; trained or not, with the shape offered); a row's touch starts its training: signs.N
+-- drawings, each page ended by the usual idle (onPageDone -> trainPage), checked by signs.train; the N-th written as
+-- the sign's file (sign_book.save), the widget's book takes it. The samples never reach the model, the memory, the log
+
+-- note: a phrase above the head (the training's result)
+function Diary:openSigns(why, note)
+    self.training = nil
+    self:modeScreen(function()
+        local top = CFG.margin
+        if note then
+            local r = self:paintText(note, top)
+            top = r.y + r.h
+        end
+        local h = self:paintText(texts.signs_head, top)
+        top = h.y + h.h + self:halfLine()
+        local rects, names = {}, {}
+        for i, name in ipairs(signs.LIST) do
+            local s = texts.signs[name]
+            local state = self.book and self.book[name] and texts.sign_trained
+                or string.format(texts.sign_untrained, s.shape)
+            local r = self:paintText(s.label .. " — " .. state, top)
+            rects[i], names[i] = { x = 0, y = r.y, w = self.w, h = r.h }, name
+            top = r.y + r.h
+        end
+        self.cheat = { rects = rects, names = names }
+    end)
+    logger.info("riddle: signs open (" .. tostring(why) .. ")")
+end
+
+-- why as closeStatus: "touch" | "seal" -> back to the diary; "sleep" | "exit" -> nothing drawn. The training's accepted
+-- drawings go with it, unwritten
+function Diary:closeSigns(why)
+    if not (self.cheat or self.training) then return end
+    self.cheat, self.training = nil, nil
+    logger.info("riddle: signs close (" .. why .. ")")
     if why == "sleep" or why == "exit" then return end
     self:backToDiary()
+end
+
+function Diary:startTraining(name)
+    self.cheat = nil
+    self.training = { name = name, acc = {} }
+    logger.info("riddle: sign training " .. name)
+    self:trainScreen()
+end
+
+-- the training's page: note (why the last drawing was refused, or the failed write) above what to draw and which one
+function Diary:trainScreen(note)
+    local tr = self.training
+    self:modeScreen(function()
+        local top = CFG.margin
+        if note then
+            local r = self:paintText(note, top)
+            top = r.y + r.h
+        end
+        self:paintText(string.format(texts.sign_draw, texts.signs[tr.name].label, #tr.acc + 1, signs.N), top)
+    end)
+end
+
+-- signs.train's refusals -> their phrases: the seal key's for the same causes
+local TRAIN_NOTE = { strokes = texts.sign_strokes, size = texts.key_bigger, taken = texts.key_taken,
+                     retry = texts.key_retry }
+
+-- a training page ended: an accidental touch -> back to the sheet, nothing written; else signs.train (the key's drawings
+-- from the controller: a sign in the key's reach would never fire, the key goes first). The N-th accepted -> the file
+-- (atomic: the old samples live until the new are written), the book, the sheet with «Запомнил.»; the write failed ->
+-- the book as it was, the training anew
+function Diary:trainPage(pg)
+    local tr = self.training
+    local _, _, w, h = self:sampleBox(pg)
+    if png.tiny(w, h) then
+        logger.info("riddle: sign training " .. tr.name .. " left (touch)")
+        return self:openSigns("cancel")
+    end
+    local ctl = self.controller
+    local verdict, acc = signs.train(tr.acc, pg.strokes, { key = ctl and ctl.seal.drawings })
+    logger.info(string.format("riddle: sign training %s %s n=%d", tr.name, verdict, #acc))
+    if verdict ~= "saved" then
+        tr.acc = acc
+        return self:trainScreen(TRAIN_NOTE[verdict])
+    end
+    local dir = self:signsDir()
+    lfs.mkdir(dir)
+    local ok, err = sign_book.save(dir, tr.name, acc, self.write_sign or file.write_atomic)
+    if not ok then
+        logger.info("riddle: sign write failed " .. tostring(err))
+        tr.acc = {}
+        return self:trainScreen(texts.control_failed)
+    end
+    local entry = signs.entry(acc)
+    local book = {}
+    for k, v in pairs(self.book or {}) do book[k] = v end
+    book[tr.name] = entry
+    self.book = book
+    logger.info(string.format("riddle: sign trained %s n=%d limit=%.2f", tr.name, #acc, entry.limit))
+    self:openSigns("trained", texts.sign_saved)
 end
 
 -- a text block, every line centered, in the invitation's face onto the canvas at `top`; pure black/white. No refresh.

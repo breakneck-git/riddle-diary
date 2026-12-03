@@ -18,7 +18,10 @@ local TILT = 3
 local book_of = S.book
 
 function T.test_list_and_constants()
-  t.eq(table.concat(signs.LIST, ","), "up,down,square,bolt,night")
+  t.eq(table.concat(signs.LIST, ","), "up,down,square,bolt,night,yes")
+  for _, name in ipairs(signs.LIST) do t.ok(signs.KIND[name], "вид знака " .. name) end
+  t.eq(signs.KIND.up, "control")
+  t.eq(signs.KIND.yes, "answer")
   t.eq(signs.N, 3)
   t.eq(signs.K, 1.25)
   t.eq(signs.LIMIT_MIN, 1.5)
@@ -176,6 +179,69 @@ function T.test_detector_contract()
   t.eq(det.MAX_STROKES, signs.MAX_STROKES)
   t.eq((det.detect(S.bolt[2])), "bolt")
   t.eq((signs.detector(nil).detect(S.bolt[2])), false, "без книги — не знак")
+end
+
+-- обучение (план, Task 3): рисунок -> вердикт; принятые рисунки acc не меняются, новый список — вторым значением
+local function train_all(drawings, ctx)
+  local acc, verdicts = {}, {}
+  for i, d in ipairs(drawings) do verdicts[i], acc = signs.train(acc, d, ctx or {}) end
+  return verdicts, acc
+end
+
+function T.test_train_three_alike_saved()
+  local verdicts, acc = train_all(S.yes)
+  t.eq(table.concat(verdicts, ","), "again,again,saved")
+  t.eq(#acc, signs.N)
+  for i = 1, signs.N do t.eq(acc[i], S.yes[i], "рисунок " .. i .. " принят как есть") end
+end
+
+function T.test_train_keeps_acc()
+  local acc = { S.yes[1] }
+  local verdict, acc2 = signs.train(acc, S.yes[2], {})
+  t.eq(verdict, "again")
+  t.eq(#acc, 1, "принятые не меняются")
+  t.eq(#acc2, 2)
+end
+
+function T.test_train_triangle_taken()
+  local verdict, acc2 = signs.train({}, TR.equilateral, {})
+  t.eq(verdict, "taken")
+  t.eq(#acc2, 0)
+end
+
+function T.test_train_key_taken()
+  local verdict, acc2 = signs.train({}, S.up[1], { key = S.up })
+  t.eq(verdict, "taken", "рисунок совпал с ключом печати")
+  t.eq(#acc2, 0)
+  t.eq((signs.train({}, S.yes[1], { key = S.up })), "again", "далеко от ключа — принят")
+end
+
+function T.test_train_unlike_retry()
+  local acc = { S.up[1], S.up[2] }
+  local verdict, acc2 = signs.train(acc, S.yes[1], {})
+  t.eq(verdict, "retry")
+  t.eq(acc2, acc, "принятые прежние")
+end
+
+function T.test_train_strokes()
+  local many = {}
+  for i = 1, signs.MAX_STROKES + 1 do many[i] = { p = { i * 40, 300, i * 40 + 30, 500 } } end
+  t.eq((signs.train({}, many, {})), "strokes")
+  t.eq((signs.train({}, {}, {})), "strokes", "пустая страница")
+end
+
+function T.test_train_size()
+  local small = V.moved(S.yes[1], 0, (signs.SIZE - 10) / glyph.span(S.yes[1]), 0, 0)
+  t.eq((signs.train({}, small, {})), "size")
+end
+
+-- ✓ с большей стороной 120 px: меньше glyph.SIZE (150), больше signs.SIZE (100) — обучается (ревью mvp)
+function T.test_train_small_sign()
+  local small = {}
+  for i, d in ipairs(S.yes) do small[i] = V.moved(d, 0, 120 / glyph.span(d), 0, 0) end
+  t.ok(glyph.span(small[1]) < glyph.SIZE and glyph.span(small[1]) > signs.SIZE, tostring(glyph.span(small[1])))
+  local verdicts = train_all(small)
+  t.eq(table.concat(verdicts, ","), "again,again,saved")
 end
 
 t.run(T)
