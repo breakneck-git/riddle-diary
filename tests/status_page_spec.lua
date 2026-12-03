@@ -1,252 +1,25 @@
 -- Страница состояния Kindle (план 2026-11-19-status-triangle, Task 5): треугольник пером открывает её в любом состоянии
 -- печати, касание закрывает — дневник на прежнем месте; сон и выход закрывают без рисования; ответ в пути — страница
--- после него (mode_due, как карта). Стенд — как в async_answer_spec.lua: заглушки KOReader, часы, поддельный runner,
+-- после него (mode_due, как карта). Стенд — tests/diary_stand.lua: заглушки KOReader, часы, поддельный runner,
 -- контроллер настоящий на поддельных deps.
 require("sqlite_shim") -- riddle.sync тянет хранилище
 local t = require("t")
 local stand = require("seal_stand")
-local controller = require("riddle.controller")
 local texts = require("riddle.texts")
 local status = require("riddle.status")
 local sync = require("riddle.sync")
 
-local clock, timeline, LOG = 0, {}, {}
-
-local function stub(name, mod) package.preload[name] = function() return mod end end
-
-local nop = function() end
-local bb_stub = { fill = nop, free = nop, paintRect = nop }
-stub("ffi/blitbuffer", { COLOR_WHITE = 0xFF, COLOR_BLACK = 0, TYPE_BB8 = 1, new = function() return bb_stub end })
-stub("device", { isKindle = function() return false end, screen = {} })
-stub("ffi/freetype", {})
-stub("ui/geometry", { new = function(_, o) return o end })
-stub("ui/rendertext", {
-  getGlyph = function() return { ax = 10, l = 0, t = 0, bb = { getWidth = function() return 0 end, getHeight = function() return 0 end } } end,
-})
-stub("ui/uimanager", {
-  scheduleIn = function(_, s, fn) timeline[#timeline + 1] = { at = clock + s, fn = fn } end,
-  unschedule = function(_, fn)
-    for i = #timeline, 1, -1 do if timeline[i].fn == fn then table.remove(timeline, i) end end
-  end,
-  nextTick = function(self, fn) self:scheduleIn(0, fn) end,
-  setDirty = nop, close = nop,
-})
-stub("ui/widget/widget", { extend = function(_, o) return o end })
-stub("logger", {
-  info = function(...)
-    local parts = {}
-    for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
-    LOG[#LOG + 1] = table.concat(parts, " ")
-  end,
-  warn = nop, err = nop, dbg = nop,
-})
-stub("ui/time", { monotonic = function() return clock end, to_ms = function(x) return x * 1000 end,
-                  to_us = function(x) return x * 1e6 end, to_s = function(x) return x end })
-stub("libs/libkoreader-lfs", { attributes = nop, dir = nop, mkdir = nop })
-
-local Diary = require("riddle_diarywidget")
+local S = require("diary_stand")
+local nop, Diary = S.nop, S.Diary
+local run, count, ctl, reply, healthy, diary = S.run, S.count, S.ctl, S.reply, S.healthy, S.diary
+local strokes_of, page_done, jobs_of, not_probe = S.strokes_of, S.page_done, S.jobs_of, S.not_probe
+local painted, painted_prefix, tmpdir, files = S.painted, S.painted_prefix, S.tmpdir, S.files
+local fake_light, NOW = S.fake_light, S.NOW
 -- образцы знаков v2 (план 2026-12-03-signs-v2): книга виджета в стенде — все знаки обучены
 local SS = require("fixtures.sign_samples")
 local signs = require("riddle.signs")
-local SIGN_BOOK = SS.book()
 local TF = require("fixtures.triangle_strokes")
 local RF = require("fixtures.rose_strokes")
-
-local function run(s)
-  local stop = clock + s
-  while true do
-    local k
-    for i, task in ipairs(timeline) do
-      if task.at <= stop and (not k or task.at < timeline[k].at) then k = i end
-    end
-    if not k then break end
-    local task = table.remove(timeline, k)
-    clock = task.at
-    task.fn()
-  end
-  clock = stop
-end
-
-local function count(needle)
-  local n = 0
-  for _, line in ipairs(LOG) do if line:find(needle, 1, true) then n = n + 1 end end
-  return n
-end
-
-local function fake_runner()
-  local r = { started = 0, cancels = {}, jobs = {} }
-  function r:start(kind, fn, opts)
-    self.started = self.started + 1
-    self.cur = { kind = kind, fn = fn, opts = opts }
-    self.jobs[#self.jobs + 1] = self.cur
-    return true
-  end
-  function r:busy() return self.cur and self.cur.kind or nil end
-  function r:cancel(kind)
-    self.cancels[#self.cancels + 1] = kind or "*"
-    if self.cur and (not kind or self.cur.kind == kind) then self.cur = nil end
-  end
-  function r:done(payload, err, i)
-    local job = self.jobs[i or #self.jobs]
-    if self.cur == job then self.cur = nil end
-    job.opts.on_done(payload, err)
-  end
-  return r
-end
-
--- extra — свои deps поверх стенда (образец ключа: load_key, write_key)
-local function ctl(extra)
-  local deps = {
-    cfg = { seal = stand.key() },
-    memory = nil,
-    read_file = function() return "PNG" end,
-    b64 = function(s) return "B64" .. s end,
-    remove = nop,
-    now = function() return 1000 end,
-    random = function() return 1 end,
-    log = nop,
-    llm_call = function() error("синхронный путь не должен вызываться") end,
-    remote_fn = function() return function() return {} end end,
-    absorb = function(payload) return payload.result, payload.err end,
-  }
-  for k, v in pairs(extra or {}) do deps[k] = v end
-  return controller.new(deps)
-end
-
-local function reply(read, text) return { result = { read = read, reply = text } } end
-
--- здоровое устройство: все источники отвечают, поломок нет
-local NOW = 1763500000
-local function healthy()
-  return {
-    read = function(path)
-      if path == "/proc/net/tcp" then
-        return "  sl  local_address rem_address   st\n   0: 00000000:08AE 00000000:0000 0A 00000000:00000000\n"
-      end
-      if path == "/proc/meminfo" then return "MemFree: 25380 kB\nBuffers: 40272 kB\nCached: 100212 kB\n" end
-      if path == "/proc/uptime" then return "2208707.90 285648.98" end
-    end,
-    build = function() return "21171e3" end,
-    power = function() return { pct = 88, charging = false } end,
-    net = function() return "up" end,
-    wifi = function() return { essid = "home", ip = "192.0.2.220" } end,
-    disk = function() return { free_kb = 784000, total_kb = 1360000 } end,
-    sync_last = function() return { at = NOW - 60 } end,
-    store = function() return { ok_at = NOW - 60, docs = 3, collections = 1 } end,
-    now = function() return NOW end,
-  }
-end
-
--- виджет с холстом; печать закрыта; тексты страницы — в d.painted, обновления экрана — в d.pushes
--- подсветка устройства для знаков управления: уровень, шкала 25, журнал установок
-local function fake_light(level)
-  local l = { level = level, max = 25, sets = {} }
-  l.get = function() return l.level end
-  l.set = function(n) l.sets[#l.sets + 1] = n; l.level = n end
-  return l
-end
-
-local function diary(extra)
-  clock, timeline, LOG = 0, {}, {}
-  Diary.map_kept = nil
-  local d = setmetatable({
-    canvas = bb_stub, tasks = {}, queue = {}, asks = {}, inflight = 0, strokes = {}, epoch = 0, w = 758, h = 1024,
-    prompt = { rect = { x = 0, y = 0, w = 0, h = 0 } },
-    face_answer = { ftsize = { getHeightAndAscender = function() return 52, 40 end } },
-    stats = { frames = 0, frame_us = 0, frame_us_max = 0, sink_ticks = 0, sink_us = 0, sink_us_max = 0,
-              ans_steps = 0, ans_us_max = 0, grey_px = 0, lost_ink = 0 },
-    controller = ctl(extra),
-    runner = fake_runner(),
-    revealed = {},
-  }, { __index = Diary })
-  d.face_prompt = d.face_answer
-  d.renderRegion = nop
-  d.penNear = function() return false end
-  d.countLostInk = function() return 0 end
-  d.saveSample = function() return "/tmp/page.png" end
-  d.revealAnswer = function(self, text, ...)
-    self.revealed[#self.revealed + 1] = text
-    return Diary.revealAnswer(self, text, ...)
-  end
-  d.responder = function(png, cb) d:respond(png, cb) end
-  d.steps, d.invite = 0, 0
-  d.answerStep = function() d.steps = d.steps + 1 end
-  d.showInvitation = function() d.invite = d.invite + 1 end
-  d.pushes, d.push_rects = {}, {}
-  d.push = function(_, x, y, w, h, mode)
-    d.pushes[#d.pushes + 1] = mode
-    d.push_rects[#d.push_rects + 1] = { x = x, y = y, w = w, h = h }
-  end
-  d.painted = {}
-  d.paintText = function(_, text, top)
-    d.painted[#d.painted + 1] = text
-    return { x = 0, y = top, w = 100, h = 40 }
-  end
-  d.paintTexts = function(self, list)
-    local out = {}
-    for i, it in ipairs(list) do out[i] = self:paintText(it[1], it[2], it[3]) end
-    return out
-  end
-  d.statusSources = function() return healthy() end
-  local night = { on = false, toggles = 0 }
-  night.get = function() return night.on end
-  night.toggle = function() night.toggles = night.toggles + 1; night.on = not night.on end
-  local wifi = { on = true, sets = {} }
-  wifi.get = function() return wifi.on end
-  wifi.set = function(v) wifi.sets[#wifi.sets + 1] = v end
-  d.refreshes = 0
-  d.dev = { light = fake_light(5), night = night, wifi = wifi, refresh = function() d.refreshes = d.refreshes + 1 end }
-  d.controlSources = function() return d.dev end
-  d.controller.seal.open = false
-  d.book = SIGN_BOOK
-  return d
-end
-
-local function strokes_of(F, name)
-  local out = {}
-  for i, s in ipairs(F[name]) do out[i] = { p = s.p, lvl = Diary.CFG.dissolve.steps } end
-  return out
-end
-
-local function page_done(d, strokes)
-  d.page = { strokes = strokes or {}, ink = { 10, 200, 100, 260 } }
-  d:onPageDone()
-end
-
--- задачи раннера этого вида (проба модели страницы — "probe")
-local function jobs_of(d, kind)
-  local n = 0
-  for _, job in ipairs(d.runner.jobs) do if job.kind == kind then n = n + 1 end end
-  return n
-end
-
--- задачи раннера, кроме пробы модели: ответ, хвост, синхронизация
-local function not_probe(d) return #d.runner.jobs - jobs_of(d, "probe") end
-
-local function painted(d, text)
-  for _, s in ipairs(d.painted) do if s == text then return true end end
-  return false
-end
-
-local function painted_prefix(d, prefix)
-  for _, s in ipairs(d.painted) do if s:sub(1, #prefix) == prefix then return true end end
-  return false
-end
-
-local function tmpdir()
-  local h = io.popen("mktemp -d")
-  local dir = h:read("*l")
-  h:close()
-  return dir
-end
-
-local function files(dir)
-  local out = {}
-  local h = io.popen('ls "' .. dir .. '"')
-  for name in h:lines() do out[#out + 1] = name end
-  h:close()
-  return out
-end
 
 local T = {}
 
@@ -373,7 +146,7 @@ function T.test_map_phrase_drops_status_due_logged()
   t.eq(d.mode_due.kind, "status", "страница ждёт ответа")
   d:phraseOpensMap(d.mode_due.page)
   t.eq(d.mode_due.kind, "map", "карта заняла место страницы")
-  t.eq(count("riddle: status dropped (map phrase)"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: status dropped (map phrase)"), 1, table.concat(S.LOG, "\n"))
 end
 
 -- ждёт карта, не страница: сбрасывать нечего — строки нет
@@ -510,7 +283,7 @@ function T.test_devmode_triangle_logged_and_recorded_once()
   local d = diary()
   d.devmode, d.rose_dir = true, tmpdir()
   page_done(d, strokes_of(TF, "equilateral"))
-  t.eq(count("riddle: triangle yes score="), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: triangle yes score="), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: rose "), 0, "треугольник узнан — роза не проверяется")
   local names = files(d.rose_dir)
   t.eq(#names, 1, "один файл штрихов")
@@ -524,7 +297,7 @@ function T.test_devmode_all_signs_one_file()
   d.devmode, d.rose_dir = true, tmpdir()
   d.controller.seal.open = true
   page_done(d, strokes_of(TF, "pentagon")) -- квадрат — знак управления, пятиугольник — ни один знак
-  t.eq(count("riddle: triangle no"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: triangle no"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: sign no"), 1)
   t.eq(count("riddle: rose no"), 1)
   local names = files(d.rose_dir)
@@ -544,7 +317,7 @@ function T.test_devmode_closed_seal_records_only_triangle()
   end
   t.eq(attempt(false, "letter_a"), 0, "закрытая печать, буква из двух штрихов — файла нет")
   t.eq(attempt(false, "pentagon"), 0, "закрытая печать, пятиугольник одним штрихом — файла нет")
-  t.eq(count("riddle: triangle no"), 1, "оценка в журнале остаётся: " .. table.concat(LOG, "\n"))
+  t.eq(count("riddle: triangle no"), 1, "оценка в журнале остаётся: " .. table.concat(S.LOG, "\n"))
   t.eq(attempt(false, "equilateral"), 1, "закрытая печать, треугольник — файл есть")
   t.eq(attempt(true, "letter_a"), 1, "открытая печать, не треугольник — файл есть, как раньше")
 end
@@ -555,7 +328,7 @@ function T.test_devmode_no_controller_records_non_triangle()
   local d = diary()
   d.devmode, d.rose_dir, d.controller = true, tmpdir(), nil
   page_done(d, strokes_of(TF, "letter_a"))
-  t.eq(count("riddle: triangle no"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: triangle no"), 1, table.concat(S.LOG, "\n"))
   t.eq(#files(d.rose_dir), 1, "без контроллера не-треугольник записан")
 end
 
@@ -576,12 +349,12 @@ function T.test_devtest_triangle_counts_cycles_through_real_open_and_close()
   t.eq(count("riddle: status open (triangle)"), 2, "треугольник харнеса дважды открыл страницу")
   t.eq(count("riddle: status close (touch)"), 2, "и касание дважды закрыло её")
   for i = 1, 2 do
-    t.eq(count("riddle: TRIANGLE cycle " .. i .. " open="), 1, table.concat(LOG, "\n"))
+    t.eq(count("riddle: TRIANGLE cycle " .. i .. " open="), 1, table.concat(S.LOG, "\n"))
     t.eq(count("riddle: TRIANGLE cycle " .. i .. " close="), 1)
   end
   t.eq(count("open=-1"), 0, "ни одного промаха")
   t.eq(count("close=-1"), 0)
-  t.eq(count("riddle: TRIANGLE n=2 opened=2 closed=2"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: TRIANGLE n=2 opened=2 closed=2"), 1, table.concat(S.LOG, "\n"))
   t.eq(d.status, nil)
   t.eq(#d.strokes, 0, "касания харнеса не оставили чернил")
   t.eq(not_probe(d), 0, "ни одной страницы в модель")
@@ -617,7 +390,7 @@ function T.test_probe_page_shown_before_answer_then_row_written()
   local shown_at_start
   local start = d.runner.start
   d.runner.start = function(self, kind, fn, opts)
-    shown_at_start = { at = clock, last = d.pushes[#d.pushes], checking = painted(d, "Модель: проверяю…") }
+    shown_at_start = { at = S.clock, last = d.pushes[#d.pushes], checking = painted(d, "Модель: проверяю…") }
     return start(self, kind, fn, opts)
   end
   open_status(d)
@@ -629,13 +402,13 @@ function T.test_probe_page_shown_before_answer_then_row_written()
   t.ok(shown_at_start.checking, "строка модели на странице — «проверяю…»: " .. table.concat(d.painted, " | "))
   t.ok(not painted(d, "Модель: —"), "прочерка нет: проба идёт")
   local pushes = #d.pushes
-  clock = shown_at_start.at + 0.25 -- ответ через 250 мс после старта пробы
+  S.clock = shown_at_start.at + 0.25 -- ответ через 250 мс после старта пробы
   d.runner:done({ result = { text = "ok" } })
   t.ok(painted(d, "Модель отвечает (250 мс)"), table.concat(d.painted, " | "))
   t.eq(#d.pushes, pushes + 1, "один refresh")
   t.ok(model_row_pushed(d), "частичный, только строка модели")
-  t.eq(count("riddle: probe start"), 1, table.concat(LOG, "\n"))
-  t.eq(count("riddle: probe done ms=250"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe start"), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("riddle: probe done ms=250"), 1, table.concat(S.LOG, "\n"))
 end
 
 -- раннер убил пробу по таймауту: строка — ошибка
@@ -645,7 +418,7 @@ function T.test_probe_timeout_written()
   d.runner:done(nil, "timeout")
   t.ok(painted(d, "Модель: timeout"), table.concat(d.painted, " | "))
   t.ok(model_row_pushed(d))
-  t.eq(count("riddle: probe failed timeout"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe failed timeout"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: probe not started"), 0, "стартовала — не «не стартовала»")
 end
 
@@ -676,7 +449,7 @@ function T.test_probe_answer_after_sleep_draws_nothing()
   job.opts.on_done({ result = { text = "ok" } })
   t.eq(#d.pushes, pushes, "push не вызван")
   t.eq(#d.painted, n, "ничего не нарисовано")
-  t.eq(count("riddle: probe late (page closed)"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe late (page closed)"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: probe done"), 0, "итог закрытой странице не пишется как свой")
 end
 
@@ -695,7 +468,7 @@ function T.test_old_probe_answer_does_not_write_into_reopened_page()
   local pushes = #d.pushes
   old.opts.on_done({ result = { text = "ok" } }, nil)
   t.eq(#d.pushes, pushes, "старая проба не трогает экран")
-  t.eq(count("riddle: probe late (page closed)"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe late (page closed)"), 1, table.concat(S.LOG, "\n"))
   t.ok(not painted(d, "Модель отвечает (0 мс)"), table.concat(d.painted, " | "))
   fresh.opts.on_done(nil, "timeout")
   t.ok(painted(d, "Модель: timeout"), "своя проба пишет")
@@ -709,7 +482,7 @@ function T.test_probe_busy_runner_row()
   t.ok(painted(d, "Модель: не проверена (занято: sync)"), table.concat(d.painted, " | "))
   t.eq(d.runner.started, 0, "start не зовётся")
   t.eq(d.runner.cur.kind, "sync", "синхронизация не вытеснена")
-  t.eq(count("riddle: probe skipped busy:sync"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe skipped busy:sync"), 1, table.concat(S.LOG, "\n"))
 end
 
 -- сети нет: «нет сети» сразу, раннер не трогается
@@ -724,7 +497,7 @@ function T.test_probe_offline_row()
   t.ok(painted(d, "Модель: нет сети"), table.concat(d.painted, " | "))
   t.eq(d.runner.started, 0, "раннер не трогается")
   t.ok(not painted(d, "Модель: проверяю…"))
-  t.eq(count("riddle: probe skipped нет сети"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe skipped нет сети"), 1, table.concat(S.LOG, "\n"))
 end
 
 -- ошибка пробы в логе — одна короткая строка: переводы строк схлопнуты, длинный хвост (тело ответа) обрезан
@@ -733,8 +506,8 @@ function T.test_probe_failed_log_is_one_short_line()
   open_status(d)
   d.runner:done({ err = "gemini:\194\160http 500\n" .. string.rep("x", 400) })
   local line
-  for _, l in ipairs(LOG) do if l:find("riddle: probe failed", 1, true) then line = l end end
-  t.ok(line, table.concat(LOG, "\n"))
+  for _, l in ipairs(S.LOG) do if l:find("riddle: probe failed", 1, true) then line = l end end
+  t.ok(line, table.concat(S.LOG, "\n"))
   t.ok(not line:find("\n", 1, true), "одна строка")
   t.ok(line:find("riddle: probe failed gemini: http 500 x", 1, true), line)
   t.ok(#line <= #"riddle: probe failed " + 120, "короткая: " .. #line)
@@ -746,7 +519,7 @@ function T.test_probe_failed_log_cut_keeps_utf8()
   open_status(d)
   d.runner:done({ err = "a" .. string.rep("я", 200) })
   local tail
-  for _, l in ipairs(LOG) do tail = l:match("^riddle: probe failed (.*)$") or tail end
+  for _, l in ipairs(S.LOG) do tail = l:match("^riddle: probe failed (.*)$") or tail end
   t.eq(tail, "a" .. string.rep("я", 119), "ровно 120 знаков, последний «я» целый")
 end
 
@@ -758,7 +531,7 @@ function T.test_probe_not_started_row_shows_error()
   t.eq(d.runner.started, 1, "старт был")
   t.ok(painted(d, "Модель: spawn failed"), table.concat(d.painted, " | "))
   t.ok(model_row_pushed(d), "частичный, только строка модели")
-  t.eq(count("riddle: probe not started spawn failed"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe not started spawn failed"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: probe failed"), 0, "не стартовала — не «упала»")
   t.eq(count("riddle: probe start"), 0, "не стартовала — «start» не пишется")
 end
@@ -773,7 +546,7 @@ function T.test_probe_start_refused_busy_row()
   open_status(d)
   t.ok(painted(d, "Модель: не проверена (занято: sync)"), table.concat(d.painted, " | "))
   t.ok(not painted(d, "Модель: busy"), "не сырая ошибка")
-  t.eq(count("riddle: probe skipped busy:sync"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe skipped busy:sync"), 1, table.concat(S.LOG, "\n"))
   t.ok(model_row_pushed(d))
 end
 
@@ -785,7 +558,7 @@ function T.test_probe_job_unavailable_row_shows_error()
   t.eq(d.runner.started, 0, "start не зовётся")
   t.ok(painted(d, "Модель: no keys"), table.concat(d.painted, " | "))
   t.ok(model_row_pushed(d))
-  t.eq(count("riddle: probe not started no keys"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: probe not started no keys"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: probe failed"), 0)
 end
 
@@ -912,7 +685,7 @@ function T.test_closed_keyed_seal_no_record_of_triangle_key_try()
   d.devmode, d.rose_dir = true, tmpdir()
   page_done(d, strokes_of(TF, "equilateral"))
   t.eq(d.controller.seal_open, false, "треугольник не ключ")
-  t.eq(count("riddle: triangle yes"), 1, "оценка в журнале: " .. table.concat(LOG, "\n"))
+  t.eq(count("riddle: triangle yes"), 1, "оценка в журнале: " .. table.concat(S.LOG, "\n"))
   t.eq(#files(d.rose_dir), 0, "попытка ключа, узнанная треугольником, — файла нет")
   run(1)
   t.ok(d.status, "страница состояния открыта")
@@ -924,7 +697,7 @@ function T.test_open_keyed_seal_still_records_rose()
   page_done(d, dissolved(O.owner_03))
   t.eq(d.controller.seal_open, true, "ключ открыл печать")
   page_done(d, strokes_of(RF, "rose_tilted_30")) -- роза, не совпавшая с ключом: прошла сверку промахом
-  t.eq(count("riddle: rose yes"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: rose yes"), 1, table.concat(S.LOG, "\n"))
   t.eq(#files(d.rose_dir), 1, "открытая печать, роза — файл есть")
 end
 
@@ -965,7 +738,7 @@ local slept = 0
 local function sealed(raw)
   slept = 0
   local d = diary({ cfg = { seal = stand.rules(raw) }, load_key = function() return { TF.letter_a, TF.letter_a } end,
-                    now = function() return 1000 + math.floor(clock) + slept end })
+                    now = function() return 1000 + math.floor(S.clock) + slept end })
   page_done(d, strokes_of(TF, "letter_a"))
   t.ok(d.controller.seal_open, "ключ открыл печать")
   return d
@@ -984,7 +757,7 @@ function T.test_map_closes_on_seal_idle()
   draw_sign(d, RF, "rose_ccw")
   t.ok(d.map, "карта открыта")
   local invites, pushes = d.invite, #d.pushes
-  run(60 - clock - 1)
+  run(60 - S.clock - 1)
   t.ok(d.map, "до срока стоит")
   t.ok(d.controller.seal_open)
   run(2)
@@ -1002,7 +775,7 @@ function T.test_status_closes_on_seal_idle()
   draw_sign(d, TF, "equilateral")
   t.ok(d.status, "страница состояния открыта")
   local invites = d.invite
-  run(1800 - clock - 1)
+  run(1800 - S.clock - 1)
   t.ok(d.status, "до срока стоит")
   t.ok(d.controller.seal_open)
   run(2)
@@ -1070,7 +843,7 @@ function T.test_up_sign_brightens_any_seal()
     t.eq(d.revealed[#d.revealed], "Подсветка 10 из 25")
     t.eq(not_probe(d), 0, "знак не ушёл в модель")
     t.eq(d.inflight, 0)
-    t.eq(count("riddle: control up light 5->10"), 1, table.concat(LOG, "\n"))
+    t.eq(count("riddle: control up light 5->10"), 1, table.concat(S.LOG, "\n"))
   end
 end
 
@@ -1110,7 +883,7 @@ function T.test_sign_under_keyed_closed_seal_no_file()
   run(1)
   t.eq(d.controller.seal_open, false)
   t.eq(d.dev.light.sets[1], 10, "команда выполнена")
-  t.eq(count("riddle: sign yes"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: sign yes"), 1, table.concat(S.LOG, "\n"))
   t.eq(#files(d.rose_dir), 0, "файла нет")
 end
 
@@ -1185,7 +958,7 @@ function T.test_square_refreshes_silently_queue_goes_on()
   run(1)
   t.eq(d.refreshes, 1, "полное обновление")
   t.eq(#d.revealed, 0, "текста нет")
-  t.eq(count("riddle: control square refresh"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: control square refresh"), 1, table.concat(S.LOG, "\n"))
   page_done(d) -- страница со словами
   t.eq(not_probe(d), 1, "следующая страница — в модель")
 end
@@ -1291,7 +1064,7 @@ function T.test_control_sources_error_visible()
   page_done(d, dissolved(UP))
   run(1)
   t.eq(d.revealed[#d.revealed], "Не вышло.")
-  t.eq(count("riddle: control up error:"), 1, table.concat(LOG, "\n"))
+  t.eq(count("riddle: control up error:"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("powerd gone"), 1)
 end
 
