@@ -1355,4 +1355,66 @@ function T.test_session_summary_all_rolled()
   env:close()
 end
 
+-- знак‑ответ (спека 2026-12-03-signs-v2, «Решено» 11): страница { sign = } уходит модели текстом, в память ложится
+-- фраза знака, а не read модели — даже «?» (иначе запись «нечитаема»)
+local SIGN_TEXTS = require("riddle.texts")
+
+local function user_parts(call)
+  local content = call.messages[#call.messages].content
+  local s = {}
+  for _, part in ipairs(content) do
+    if part.type == "image_url" then s[#s + 1] = "IMAGE" else s[#s + 1] = part.text end
+  end
+  return table.concat(s, "\n")
+end
+
+function T.test_sign_page_reaches_model_as_text()
+  local env = make()
+  env.ctrl:seal_toggle()
+  env:say("?", "Понял.")
+  t.eq(env.ctrl:on_page({ sign = "yes" }), "Понял.")
+  local s = user_parts(env.calls[#env.calls])
+  t.ok(not has(s, "IMAGE"), "картинки нет")
+  t.ok(has(s, SIGN_TEXTS.signs.yes.model), s)
+  local last = env.mem:recent(env.mem:session(env.now), 2)
+  t.eq(last[1].text, "✓ (да)", "в память — фраза знака")
+  t.eq(last[2].text, "Понял.")
+  env:close()
+end
+
+-- закрытая печать: знак — тем же закрытым путём, что страница‑картинка: ответ есть, в память ложится столько же
+-- записей, только у пишущего — фраза знака
+function T.test_sign_page_closed_seal_like_png()
+  local env = make()
+  local sid = env.mem:session(env.now)
+  env:say("Запись", "Тихо.")
+  t.ok(env.ctrl:on_page(PNG), "ответ на картинку")
+  local png_n = #env.mem:recent(sid, 50)
+  env:say("?", "Тихо.")
+  t.eq(env.ctrl:on_page({ sign = "no" }), "Тихо.", "ответ на знак")
+  local all = env.mem:recent(sid, 50)
+  t.eq(#all, 2 * png_n, "записей столько же, сколько у картинки")
+  if png_n > 0 then t.eq(all[#all - 1].text, "✗ (нет)") end
+  t.ok(not has(user_parts(env.calls[#env.calls]), "IMAGE"))
+  t.ok(not env.ctrl.seal_open, "печать закрыта")
+  env:close()
+end
+
+-- фразы знаков‑ответов читаемы: не пусто и не «?»
+function T.test_sign_read_phrases_readable()
+  local n = 0
+  for name, s in pairs(SIGN_TEXTS.signs) do
+    if s.read then
+      n = n + 1
+      t.ok(controller.readable({ read = s.read }), name)
+      t.ok(s.model and s.model:find("Картинки нет", 1, true), name .. ": модель знает, что картинки нет")
+    end
+    t.ok(s.label and s.label ~= "", name .. ": подпись шпаргалки")
+  end
+  t.eq(n, 6, "ответов шесть")
+  for _, name in ipairs({ "up", "down", "square", "bolt", "night", "pin", "yes", "no", "ask", "maybe", "thanks", "wow" }) do
+    t.ok(SIGN_TEXTS.signs[name], "фразы знака " .. name)
+  end
+end
+
 t.run(T)

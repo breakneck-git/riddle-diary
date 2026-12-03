@@ -493,7 +493,7 @@ end
 function Diary:respond(png, cb, wait)
     local ctl = self.controller
     if not ctl then
-        if png then os.remove(png) end
+        if type(png) == "string" then os.remove(png) end -- a sign's page has no PNG (spec 2026-12-03-signs-v2)
         self:schedule(CFG.think_s, function() cb(texts.sleepy[math.random(#texts.sleepy)]) end)
         return
     end

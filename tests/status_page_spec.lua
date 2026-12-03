@@ -1359,4 +1359,34 @@ function T.test_load_book_from_signs_dir()
   t.eq(#d.book.up.drawings, signs.N)
 end
 
+-- знак‑ответ без контроллера (init не поднялся): ветка sleepy, os.remove на таблице не зовётся
+function T.test_respond_sign_page_without_controller()
+  local d = diary()
+  d.controller = nil
+  local got
+  d:respond({ sign = "yes" }, function(text) got = text end)
+  run(5)
+  local sleepy = false
+  for _, s in ipairs(texts.sleepy) do if s == got then sleepy = true end end
+  t.ok(sleepy, tostring(got))
+end
+
+-- знак‑ответ без сети: фраза fail_offline, раннер не стартовал
+function T.test_respond_sign_page_offline()
+  local net = require("riddle.net")
+  local state = net.state
+  net.state = function() return "off" end
+  local ok, err = pcall(function()
+    local d = diary() -- печать закрыта: ответ без памяти (persona.NONE_VIEW), запрос собирается
+    local got
+    d:respond({ sign = "yes" }, function(text) got = text end)
+    local offline = false
+    for _, s in ipairs(texts.fail_offline) do if s == got then offline = true end end
+    t.ok(offline, tostring(got))
+    t.eq(d.runner.started, 0, "раннер не стартовал")
+  end)
+  net.state = state
+  t.ok(ok, tostring(err))
+end
+
 t.run(T)

@@ -396,7 +396,7 @@ function T.test_every_pool_has_30_and_texts_has_no_other_pool()
   end
   for name, v in pairs(texts) do
     if type(v) == "table" and name ~= "SETS" and name ~= "FORBIDDEN" and name ~= "INVITATION"
-        and name ~= "neutral" and name ~= "NEUTRAL_FOR" then
+        and name ~= "neutral" and name ~= "NEUTRAL_FOR" and name ~= "signs" then
       t.ok(known[name], "пул " .. name .. " не в POOLS — допиши его в проверку")
     end
   end

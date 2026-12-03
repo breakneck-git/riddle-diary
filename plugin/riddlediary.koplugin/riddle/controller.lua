@@ -911,8 +911,16 @@ function Controller:_begin(png_path, with_run)
   -- просроченная печать закрывается до всего остального: данные не уходят и без таймера виджета (spec §6)
   self:seal_check(deps.now())
   self:_config_changed() -- строка конфига читается заново раз на страницу
-  local png_b64, fail = self:_page_b64(png_path)
-  if not png_b64 then return nil, fail end
+  -- страница: путь к PNG или знак‑ответ { sign = } (спека 2026-12-03-signs-v2, «Решено» 11) — тогда модели идёт фраза
+  -- знака вместо картинки, а в память — фраза знака вместо прочитанного моделью (job.sign_read, _answer)
+  local page, fail, sign_read
+  if type(png_path) == "table" then
+    local s = texts.signs[png_path.sign]
+    page, sign_read = { text = s.model }, s.read
+  else
+    page, fail = self:_page_b64(png_path)
+    if not page then return nil, fail end
+  end
   local ok
   -- персона: страница снимает паузу генерации; хранилища нет — фраза сбоя, а при закрытой печати нейтральный ответ
   -- (не Волдеморт: строка просит другого персонажа). Голосом персонажа — когда есть и персона, и мир (persona.ready); раньше страница читается без образа
@@ -964,16 +972,16 @@ function Controller:_begin(png_path, with_run)
   local job
   ok, job = pcall(function()
     if asking then
-      return { mode = "setup", stage = "ask", messages = prompt.setup(png_b64, self.pending and self.pending.ask) }
+      return { mode = "setup", stage = "ask", messages = prompt.setup(page, self.pending and self.pending.ask) }
     end
     if ask then
       -- ответ на вопрос о строке: запись читается вместе с ним (yes), в память не ложится
       return { mode = "setup", stage = "confirm", persona_id = row.id,
-        messages = prompt.setup(png_b64, ask) }
+        messages = prompt.setup(page, ask) }
     end
     if setup then
       -- запись во время генерации: из ответа берётся только read (_answer)
-      return { mode = "setup", stage = "gen", sid = deps.memory:session(deps.now()), messages = prompt.setup(png_b64),
+      return { mode = "setup", stage = "gen", sid = deps.memory:session(deps.now()), messages = prompt.setup(page),
         write = write }
     end
     -- закрытая печать — тот же ответ без данных: их не отдаёт _open_context (spec §4)
@@ -995,7 +1003,7 @@ function Controller:_begin(png_path, with_run)
     -- и роза (riddle_diarywidget onPageDone), открывается только при открытой печати
     local map = data and mapdata.of(view, row, parts)
     ctx.map = map and map.open and map or nil
-    local messages = prompt.open(png_b64, ctx)
+    local messages = prompt.open(page, ctx)
     if t0 then -- сборка идёт в родителе: сколько она стоит на фоне ответа (в лог — только числа)
       self:_log(string.format("riddle: prompt built in %d ms chars=%d",
         math.floor((deps.clock() - t0) * 1000 + 0.5), prompt.chars(messages)))
@@ -1019,6 +1027,7 @@ function Controller:_begin(png_path, with_run)
     return nil, self:_pick(self:texts("fail_other"))
   end
   job.epoch = self.seal_epoch -- эпоха печати на начало страницы: разбор ответа (_settle) сверяет её
+  job.sign_read = sign_read
   return job
 end
 
@@ -1101,6 +1110,8 @@ function Controller:_answer(job, result, err)
     self:_log("riddle: llm failed: " .. tostring(err))
     return self:_pick(self:texts(fail_pool(err)))
   end
+  -- знак‑ответ: в память и в проверки читаемости — фраза знака, не read модели (её «?» сделал бы знак нечитаемым)
+  if job.sign_read then result.read = job.sign_read end
 
   if job.mode == "open" then
     -- диагностика ответа модели — только в devmode: без него в лог Kindle не идёт написанное на странице

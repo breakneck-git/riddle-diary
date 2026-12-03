@@ -320,12 +320,19 @@ function prompt.mode_line(mode, conditional, list)
   return prompt.MODE_NOTE .. body .. "."
 end
 
-local function image_user(png_b64, mode_line)
+-- страница -> запись пользователя: page — base64 PNG или { text = } (знак‑ответ, спека 2026-12-03-signs-v2: картинки
+-- нет, вместо неё фраза знака)
+local function image_user(page, mode_line)
+  local head = mode_line and (USER_TEXT .. "\n" .. mode_line) or USER_TEXT
+  if type(page) == "table" then
+    return { role = "user", content = { { type = "text", text = USER_TEXT .. "\n" .. page.text ..
+      (mode_line and ("\n" .. mode_line) or "") } } }
+  end
   return {
     role = "user",
     content = {
-      { type = "text", text = mode_line and (USER_TEXT .. "\n" .. mode_line) or USER_TEXT },
-      { type = "image_url", image_url = { url = IMG_PREFIX .. png_b64 } },
+      { type = "text", text = head },
+      { type = "image_url", image_url = { url = IMG_PREFIX .. page } },
     },
   }
 end

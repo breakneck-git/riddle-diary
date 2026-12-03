@@ -1892,4 +1892,18 @@ function T.test_setup_prompt_reads_without_persona()
   t.ok(has(prompt.setup(B64, "ВОПРОС-МАРКЕР")[1].content, "ВОПРОС-МАРКЕР"), "вопрос, на который ждут «да»")
 end
 
+-- знак‑ответ (спека 2026-12-03-signs-v2, «Решено» 11): страница — текст, картинки нет; и у открытого запроса, и у
+-- страницы настройки
+function T.test_text_page_has_no_image()
+  for label, messages in pairs({ open = prompt.open({ text = "ЗНАК-ДА" }, {}), setup = prompt.setup({ text = "ЗНАК-ДА" }),
+                                 mode = prompt.open({ text = "ЗНАК-ДА" }, { mode_line = "СТРОКА-РЕЖИМА" }) }) do
+    local content = messages[#messages].content
+    t.eq(last_image(messages), nil, label .. ": без image_url")
+    local s = dump(content)
+    t.ok(has(s, "ЗНАК-ДА"), label .. ": текст знака")
+    t.ok(has(s, "Новая запись на странице"), label .. ": USER_TEXT")
+    if label == "mode" then t.ok(has(s, "СТРОКА-РЕЖИМА"), "строка режима") end
+  end
+end
+
 t.run(T)
