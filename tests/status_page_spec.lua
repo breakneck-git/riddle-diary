@@ -48,12 +48,7 @@ local Diary = require("riddle_diarywidget")
 -- образцы знаков v2 (план 2026-12-03-signs-v2): книга виджета в стенде — все знаки обучены
 local SS = require("fixtures.sign_samples")
 local signs = require("riddle.signs")
-local function sign_book_all()
-  local b = {}
-  for _, name in ipairs(signs.LIST) do b[name] = signs.entry(SS[name]) end
-  return b
-end
-local SIGN_BOOK = sign_book_all()
+local SIGN_BOOK = SS.book()
 local TF = require("fixtures.triangle_strokes")
 local RF = require("fixtures.rose_strokes")
 
@@ -1387,6 +1382,17 @@ function T.test_respond_sign_page_offline()
   end)
   net.state = state
   t.ok(ok, tostring(err))
+end
+
+-- две доли ≤ 1 — знака нет, и в строке лога devmode это видно (спека 2026-12-03-signs-v2, «Решено» 9)
+function T.test_ambiguous_sign_logged()
+  local d = diary()
+  d.devmode, d.rose_dir = true, tmpdir()
+  d.book = { up = signs.entry(SS.up), up2 = signs.entry(SS.up) }
+  page_done(d, dissolved(UP))
+  run(1)
+  t.eq(#d.dev.light.sets, 0, "знака нет")
+  t.eq(count("ambiguous=up,up2"), 1)
 end
 
 t.run(T)

@@ -776,4 +776,29 @@ function T.test_open_arms_seal_idle_timer()
   d:onCloseWidget()
 end
 
+-- книга знаков грузится настоящим Diary.init (спека 2026-12-03-signs-v2, «Решено» 5): каталог по умолчанию —
+-- /mnt/us/riddle/signs, свой — signs_dir
+function T.test_init_loads_sign_book()
+  local sb = require("riddle.sign_book")
+  local load = sb.load
+  local dirs = {}
+  sb.load = function(dir, names)
+    dirs[#dirs + 1] = dir
+    return load(dir, names)
+  end
+  local ok, err = pcall(function()
+    open_diary()
+    t.eq(dirs[1], "/mnt/us/riddle/signs", "каталог по умолчанию")
+    local h = io.popen("mktemp -d")
+    local dir = h:read("*l")
+    h:close()
+    t.eq(sb.save(dir, "up", require("fixtures.sign_samples").up, require("riddle.file").write_atomic), true)
+    local d = open_diary(nil, { signs_dir = dir })
+    t.eq(dirs[2], dir)
+    t.ok(d.book and d.book.up, "↑ обучен — книга загружена при открытии")
+  end)
+  sb.load = load
+  t.ok(ok, tostring(err))
+end
+
 t.run(T)

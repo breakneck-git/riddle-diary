@@ -1936,6 +1936,8 @@ function Diary:isSign(mod, name, strokes, record)
     for _, k in ipairs(mod.CRITERIA) do
         if why and why[k] then parts[#parts + 1] = string.format("%s=%.2f", k, why[k]) end
     end
+    -- two signs at once: no sign (spec 2026-12-03-signs-v2) -- which ones, so the log shows why
+    if why and why.ambiguous then parts[#parts + 1] = "ambiguous=" .. why.ambiguous end
     logger.info(string.format("riddle: %s %s score=%.2f %s n=%d%s", name, ok and "yes" or "no", score,
         table.concat(parts, " "), #strokes, file and (" file=" .. file) or ""))
     return ok

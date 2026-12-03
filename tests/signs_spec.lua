@@ -15,11 +15,7 @@ local T = {}
 -- наклон руки в пределах разброса образцов фикстуры (±3°): варианты дальше этого — дело калибровки (план, Task 6)
 local TILT = 3
 
-local function book_of(names)
-  local book = {}
-  for _, name in ipairs(names or signs.LIST) do book[name] = signs.entry(S[name]) end
-  return book
-end
+local book_of = S.book
 
 function T.test_list_and_constants()
   t.eq(table.concat(signs.LIST, ","), "up,down,square,bolt,night")
@@ -29,6 +25,8 @@ function T.test_list_and_constants()
   t.eq(signs.LIMIT_MAX, 2.5)
   t.eq(signs.SIZE, 100)
   t.eq(signs.SIZE_SHARE, 0.5)
+  t.eq(signs.STRAY, 0.15)
+  t.eq(signs.KEY_MARGIN, 1.0)
   t.eq(signs.MAX_STROKES, glyph.MAX_STROKES)
   for _, name in ipairs(signs.LIST) do t.eq(#S[name], signs.N, "образцов фикстуры " .. name) end
 end

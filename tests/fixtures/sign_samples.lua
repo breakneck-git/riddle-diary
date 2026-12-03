@@ -30,4 +30,13 @@ for name, d in pairs(BASE) do
   M[name] = { d, V.moved(d, 3, 1.08, 40, 30), V.moved(d, -3, 0.92, -30, -20) }
 end
 
+-- книга знаков из этих образцов (signs.entry), как её даёт обучение: names — имена знаков (nil — signs.LIST).
+-- Одно место для tests/signs_spec.lua и стенда виджета (tests/status_page_spec.lua)
+function M.book(names)
+  local signs = require("riddle.signs")
+  local b = {}
+  for _, name in ipairs(names or signs.LIST) do b[name] = signs.entry(M[name]) end
+  return b
+end
+
 return M
