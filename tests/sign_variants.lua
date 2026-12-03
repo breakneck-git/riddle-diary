@@ -1,5 +1,5 @@
 -- Свои варианты рисунка знака управления: другое место, размер, наклон руки, порядок и направление штрихов.
--- Одно место для tests/signs_spec.lua и отчёта tools/sign_matrix.lua.
+-- Одно место для tests/signs_spec.lua и фикстуры tests/fixtures/sign_samples.lua.
 local M = {}
 
 -- наклон руки, градусы: облако не нормировано по повороту, у квадрата углы уходят дальше всего (план, M8)
@@ -40,9 +40,9 @@ function M.reversed(strokes)
   return out
 end
 
--- рисунок знака name -> { [вариант] = рисунок }
-function M.of(name, d)
-  local tilt = M.TILT[name] or M.TILT_DEFAULT
+-- рисунок знака name -> { [вариант] = рисунок }; tilt — свой наклон, градусы (nil — M.TILT / M.TILT_DEFAULT)
+function M.of(name, d, tilt)
+  tilt = tilt or M.TILT[name] or M.TILT_DEFAULT
   return {
     shift = M.moved(d, 0, 1, 120, -90),
     small = M.moved(d, 0, 0.7, 0, 0),

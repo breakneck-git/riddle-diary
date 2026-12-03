@@ -88,11 +88,11 @@ function T.test_moon_toggles_night()
   local n = { on = false, toggles = 0 }
   n.get = function() return n.on end
   n.toggle = function() n.toggles = n.toggles + 1; n.on = not n.on end
-  local text, note = control.run("moon", { night = n })
+  local text, note = control.run("night", { night = n })
   t.eq(text, "Ночной режим включён")
   t.eq(n.toggles, 1)
   t.eq(note, "night on")
-  t.eq((control.run("moon", { night = n })), "Ночной режим выключен")
+  t.eq((control.run("night", { night = n })), "Ночной режим выключен")
   t.eq(n.toggles, 2)
 end
 
@@ -121,7 +121,7 @@ end
 
 -- у устройства нет источника знака — итог «Не вышло.», не тишина
 function T.test_missing_sources_each_command()
-  for _, name in ipairs({ "moon", "bolt", "square" }) do
+  for _, name in ipairs({ "night", "bolt", "square" }) do
     local text, note = control.run(name, {})
     t.eq(text, texts.control_failed, name)
     t.eq(note, "no source", name)

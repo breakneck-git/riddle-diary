@@ -168,27 +168,41 @@ local function whole(strokes)
   return #lists
 end
 
--- рисунок -> меньшая сторона его рамки, px (0 — точек нет)
-local function side(strokes)
+-- рисунок -> рамка его точек x0, y0, x1, y1 (x0 = math.huge — точек нет)
+local function frame(strokes)
   local all = {}
   for _, s in ipairs(strokes) do
     for _, q in ipairs(pen.points(s)) do all[#all + 1] = q end
   end
-  local x0, y0, x1, y1 = pen.bounds(all)
+  return pen.bounds(all)
+end
+
+-- рисунок -> меньшая сторона его рамки, px (0 — точек нет): мера размера ключа и треугольника
+local function side(strokes)
+  local x0, y0, x1, y1 = frame(strokes)
   return x0 == math.huge and 0 or math.min(x1 - x0, y1 - y0)
+end
+
+-- рисунок -> большая сторона его рамки, px (0 — точек нет): мера размера знаков (riddle.signs) — у «!», «~», узкой
+-- стрелки меньшая сторона почти ноль (спека 2026-12-03-signs-v2, «Решено» 7)
+function glyph.span(strokes)
+  local x0, y0, x1, y1 = frame(strokes)
+  return x0 == math.huge and 0 or math.max(x1 - x0, y1 - y0)
 end
 
 -- рисунок, образец (список рисунков, каждый — список штрихов) -> совпал ли, расстояние до ближайшего рисунка
 -- образца (math.huge — сравнивать не с чем), ворота промаха | nil (совпал). Ворота до облака: "count" — штрихов не
 -- 1..MAX_STROKES или в образце нет рисунка, совместимого по числу штрихов (с точностью до разрывов пера); "size" —
--- рамка мельче SIZE; после облака "dist" — ближайший рисунок дальше DIST. opts — свой порог и свои ворота размера
--- ({ dist = , size = }, nil — DIST и SIZE ключа): у знаков управления шаблоны вшитые, чужие фигуры к ним ближе
--- (riddle.signs)
+-- рамка мельче SIZE; после облака "dist" — ближайший рисунок дальше DIST. opts — свой порог, свои ворота размера и своя
+-- мера размера ({ dist = , size = , measure = }, nil — DIST, SIZE и меньшая сторона рамки, как у ключа): у знаков
+-- (riddle.signs) — порог по их образцам и большая сторона рамки (glyph.span)
 function glyph.match(strokes, drawings, opts)
   strokes = strokes or {}
   local limit = opts and opts.dist or glyph.DIST
   if #strokes == 0 or #strokes > glyph.MAX_STROKES then return false, math.huge, "count" end
-  if side(strokes) < (opts and opts.size or glyph.SIZE) then return false, math.huge, "size" end
+  if (opts and opts.measure or side)(strokes) < (opts and opts.size or glyph.SIZE) then
+    return false, math.huge, "size"
+  end
   local a = cloud_of(strokes)
   local glued = whole(strokes)
   local best = math.huge
@@ -203,11 +217,12 @@ function glyph.match(strokes, drawings, opts)
 end
 
 -- рисунок -> годится ли в образец, причина отказа: "strokes" (штрихов 0 или больше MAX_STROKES), "size" (меньшая
--- сторона рамки меньше SIZE), "taken" (это треугольник или роза — знаки заняты)
-function glyph.fits(strokes)
+-- сторона рамки меньше SIZE), "taken" (это треугольник или роза — знаки заняты). opts — свои ворота и мера размера
+-- ({ size = , measure = }, как у glyph.match; nil — образец ключа)
+function glyph.fits(strokes, opts)
   strokes = strokes or {}
   if #strokes == 0 or #strokes > glyph.MAX_STROKES then return false, "strokes" end
-  if side(strokes) < glyph.SIZE then return false, "size" end
+  if (opts and opts.measure or side)(strokes) < (opts and opts.size or glyph.SIZE) then return false, "size" end
   if triangle.detect(strokes) or rose.detect(strokes) then return false, "taken" end
   return true
 end

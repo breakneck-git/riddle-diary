@@ -88,6 +88,7 @@ local rose = require("riddle.rose")
 local triangle = require("riddle.triangle")
 local glyph = require("riddle.glyph")
 local signs = require("riddle.signs")
+local sign_book = require("riddle.sign_book")
 local control = require("riddle.control")
 local status = require("riddle.status")
 local str = require("riddle.str")
@@ -470,6 +471,7 @@ function Diary:init()
     -- the controller outlives the widget (onCloseWidget drops the timers): a seal opened before the last close gets
     -- its idle timer back
     self:armSeal()
+    self:loadBook()
     self:maybeStartGen()
     self:maybeStartTest()
 end
@@ -1494,8 +1496,9 @@ function Diary:onPageDone()
         return
     end
     -- a sign of control (spec 2026-11-28-control-signs): under any seal, like the triangle -- the device, not the
-    -- diary's data. Its command runs in its turn in the queue, once the page's ink is gone (runControl)
-    local sign = self:isSign(signs, "sign", pg.strokes, record)
+    -- diary's data. Its command runs in its turn in the queue, once the page's ink is gone (runControl). Signs are
+    -- the owner's own samples (spec 2026-12-03-signs-v2, self.book): an untrained sign never fires
+    local sign = self:isSign(signs.detector(self.book), "sign", pg.strokes, record)
     if sign then
         self.queue[#self.queue + 1] = { kind = "control", sign = sign, top = top, page = pg }
         self:nextAnswer()
@@ -1936,6 +1939,14 @@ function Diary:isSign(mod, name, strokes, record)
     logger.info(string.format("riddle: %s %s score=%.2f %s n=%d%s", name, ok and "yes" or "no", score,
         table.concat(parts, " "), #strokes, file and (" file=" .. file) or ""))
     return ok
+end
+
+-- the signs' book (spec 2026-12-03-signs-v2): the owner's samples, a file per sign in signs_dir; a broken file -- that
+-- sign untrained, its name in the log (never its drawings)
+function Diary:loadBook()
+    local broken
+    self.book, broken = sign_book.load(self.signs_dir or (RIDDLE_DIR .. "/signs"), signs.LIST)
+    for _, name in ipairs(broken) do logger.info("riddle: sign file broken " .. name) end
 end
 
 function Diary:isRose(strokes)

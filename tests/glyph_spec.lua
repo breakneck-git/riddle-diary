@@ -407,6 +407,26 @@ function T.test_match_opts_dist_and_size()
   t.eq(select(3, glyph.match(narrow, { narrow }, { size = 121 })), "size", "свои ворота строже рамки")
 end
 
+-- мера размера — параметром (знаки v2 мерят большую сторону рамки, ключ и треугольник — меньшую): узкая стрелка и «!»
+-- по меньшей стороне мельче любых ворот, по большей — знак
+function T.test_span_and_measure()
+  local narrow = { { p = { 380, 650, 380, 300, 320, 380, 380, 300, 440, 380 } } }
+  local bang = { { p = { 380, 200, 380, 500 } }, { p = { 380, 560, 381, 561 } } }
+  t.eq(glyph.span(narrow), 350, "большая сторона рамки")
+  t.eq(glyph.span(bang), 361)
+  t.eq(glyph.span({}), 0, "точек нет")
+  t.eq(glyph.match(narrow, { narrow }, { size = 200, measure = glyph.span }), true, "по большей стороне — знак")
+  t.eq(select(3, glyph.match(narrow, { narrow }, { size = 351, measure = glyph.span })), "size")
+  t.eq(select(3, glyph.match(bang, { bang }, { size = 100 })), "size", "по меньшей стороне «!» — мелочь")
+  t.eq(glyph.match(bang, { bang }, { size = 100, measure = glyph.span }), true)
+  local ok, why = glyph.fits(narrow)
+  t.eq(ok, false)
+  t.eq(why, "size", "без opts — ворота ключа")
+  t.eq(glyph.fits(narrow, { measure = glyph.span, size = 100 }), true, "свои ворота и мера")
+  t.eq(glyph.fits(bang, { measure = glyph.span, size = 100 }), true)
+  t.eq(select(2, glyph.fits(bang, { measure = glyph.span, size = 362 })), "size")
+end
+
 function T.test_constants()
   t.eq(glyph.N, 64)
   t.eq(glyph.MAX_STROKES, 4)

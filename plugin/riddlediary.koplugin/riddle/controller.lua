@@ -161,11 +161,9 @@ function Controller:key_page(strokes)
     return texts.key_retry
   end
   local drawings = { first, strokes }
-  -- образец, который формат не прочтёт обратно (координата в записи с экспонентой), не пишется: на перезапуске он
-  -- был бы «битым», и печать не открылась бы ничем
-  local s = seal.encode(drawings)
-  local ok, err
-  if seal.decode(s) then ok, err = self.deps.write_key(self.key_path, s) else ok, err = nil, "encode" end
+  -- образец, который формат не прочтёт обратно, не пишется (seal.write): на перезапуске он был бы «битым», и печать не
+  -- открылась бы ничем
+  local ok, err = seal.write(self.key_path, drawings, self.deps.write_key)
   if not ok then
     self:_log("riddle: seal key write failed: " .. tostring(err))
     return texts.key_retry

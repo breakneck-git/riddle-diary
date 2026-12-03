@@ -1,39 +1,84 @@
--- Знаки управления Kindle (спека 2026-11-28-control-signs, подход А): рисунок пером -> имя знака. Один распознаватель
--- на все знаки — glyph.match (тот же, что сверяет ключ печати) по вшитым шаблонам riddle.sign_shapes; новый знак —
--- строка в LIST, шаблоны в sign_shapes и команда в riddle.control, не новая эвристика. Чистые функции без KOReader.
--- Контракт распознавателя виджета (Diary:isSign, как у riddle.triangle и riddle.rose): detect, CRITERIA, MAX_STROKES.
--- Ложное срабатывание хуже пропуска. Порог ключа (glyph.DIST 3.0) знакам не годится: чужие фигуры к шаблонам ближе —
--- ↑ в 1 штрих против молнии 2.94, крест розы против ↓ 2.97, закрытая «4» против ↓ 3.01; свои варианты синтетики
--- (наклон ±10°, размер, порядок штрихов) — до 1.33 (план 2026-11-28-control-signs, M1–M4). Узкая стрелка мельче
--- glyph.SIZE (150) по меньшей стороне — свои ворота размера. До калибровки по руке владельца (план, Task 3) — синтетика.
+-- Знаки v2 (спека 2026-12-03-signs-v2): рисунок пером -> имя знака по образцам руки владельца, как ключ печати.
+-- «Книга» — { [имя] = signs.entry(образцы) }: образцы владелец рисует сам на шпаргалке (riddle.sign_book хранит их на
+-- устройстве). Вшитых шаблонов нет: необученный знак не срабатывает — рука владельца была от шаблонов v1 в 3.7–4.5
+-- порога (живой прогон 2026-12-03). Один распознаватель на все знаки — glyph.match; порог знака — по разбросу его
+-- образцов, размер — по большей стороне рамки (glyph.span). Ложное срабатывание хуже пропуска: две доли ≤ 1 — знака
+-- нет. Чистые функции без KOReader.
 local glyph = require("riddle.glyph")
-local shapes = require("riddle.sign_shapes")
 
 local signs = {}
 
--- знаки в порядке строки лога; у каждого — шаблоны в sign_shapes и команда в riddle.control
-signs.LIST = { "up", "down", "moon", "square", "bolt" }
--- критерии лога devmode (Diary:isSign) — доля порога по каждому знаку
-signs.CRITERIA = signs.LIST
--- ближайший шаблон не дальше — знак
-signs.DIST = 2.0
--- меньшая сторона рамки знака, px ≥
+-- знаки в порядке строки лога и шпаргалки
+signs.LIST = { "up", "down", "square", "bolt", "night" }
+-- образцов на знак (обучение на шпаргалке)
+signs.N = 3
+-- порог знака: K × наибольшее расстояние образца до остальных, не ниже LIMIT_MIN и не выше LIMIT_MAX. Не glyph.DIST
+-- (3.0): на 3.0 чужие фигуры уже проходят (крест розы против ↓ 2.97, ↑ против молнии 2.94 на синтетике v1), свои пары
+-- ключа — до 2.22. Числа — до калибровки по руке владельца (спека, ASSUMPTION 1)
+signs.K = 1.25
+signs.LIMIT_MIN = 1.5
+signs.LIMIT_MAX = 2.5
+-- ворота размера по большей стороне рамки: не меньше SIZE px и не меньше SIZE_SHARE самого мелкого образца
 signs.SIZE = 100
+signs.SIZE_SHARE = 0.5
 -- штрихов у знака не больше (ворота glyph.match)
 signs.MAX_STROKES = glyph.MAX_STROKES
 
--- рисунок -> имя ближайшего совпавшего знака | false, расстояние до ближайшего шаблона (math.huge — не с чем
--- сравнить: ворота числа штрихов или размера), доли порога { [имя] = расстояние / DIST } по знакам, дошедшим до облака
-function signs.detect(strokes)
-  local opts = { dist = signs.DIST, size = signs.SIZE }
-  local best, name, why = math.huge, false, {}
-  for _, n in ipairs(signs.LIST) do
-    local ok, d = glyph.match(strokes, shapes[n], opts)
-    if d < math.huge then why[n] = d / signs.DIST end
-    if ok and d < best then name = n end
-    best = math.min(best, d)
+-- сравнение без своего порога и ворот размера: расстояние как есть
+local RAW = { dist = math.huge, size = 0, measure = glyph.span }
+
+-- образцы -> порог знака
+function signs.limit(drawings)
+  local loo = 0
+  for i, d in ipairs(drawings) do
+    local rest = {}
+    for j, o in ipairs(drawings) do if j ~= i then rest[#rest + 1] = o end end
+    local _, dist = glyph.match(d, rest, RAW)
+    loo = math.max(loo, dist)
   end
-  return name, best, why
+  return math.max(signs.LIMIT_MIN, math.min(signs.LIMIT_MAX, signs.K * loo))
+end
+
+-- образцы -> ворота размера знака, px большей стороны рамки
+function signs.size(drawings)
+  local smallest = math.huge
+  for _, d in ipairs(drawings) do smallest = math.min(smallest, glyph.span(d)) end
+  return math.max(signs.SIZE, signs.SIZE_SHARE * smallest)
+end
+
+-- образцы -> запись книги: образцы, порог, ворота размера (считаются здесь, в файл не пишутся)
+function signs.entry(drawings)
+  return { drawings = drawings, limit = signs.limit(drawings), size = signs.size(drawings) }
+end
+
+-- рисунок, книга | nil -> имя единственного знака с долей порога ≤ 1 | false, наименьшая доля (math.huge — ни один
+-- знак не дошёл до облака), доли { [имя] = расстояние / порог } по знакам, дошедшим до облака; при двух и больше
+-- долях ≤ 1 знака нет, why.ambiguous = "a,b"
+function signs.detect(strokes, book)
+  local best, why, hits = math.huge, {}, {}
+  for name, e in pairs(book or {}) do
+    local _, d = glyph.match(strokes, e.drawings, { dist = math.huge, size = e.size, measure = glyph.span })
+    if d < math.huge then
+      why[name] = d / e.limit
+      best = math.min(best, why[name])
+      if why[name] <= 1 then hits[#hits + 1] = name end
+    end
+  end
+  if #hits > 1 then
+    table.sort(hits)
+    why.ambiguous = table.concat(hits, ",")
+    return false, best, why
+  end
+  return hits[1] or false, best, why
+end
+
+-- книга -> распознаватель в контракте Diary:isSign (как riddle.triangle и riddle.rose): detect, CRITERIA, MAX_STROKES
+function signs.detector(book)
+  return {
+    detect = function(strokes) return signs.detect(strokes, book) end,
+    CRITERIA = signs.LIST,
+    MAX_STROKES = signs.MAX_STROKES,
+  }
 end
 
 return signs

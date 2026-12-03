@@ -34,7 +34,7 @@ end
 control.COMMANDS = {
   up = function(dev) return light_step(dev, 1) end,
   down = function(dev) return light_step(dev, -1) end,
-  moon = function(dev)
+  night = function(dev)
     local n = dev.night
     if not n then return nil, "no source" end
     n.toggle()

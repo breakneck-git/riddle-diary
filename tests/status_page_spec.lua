@@ -45,6 +45,15 @@ stub("ui/time", { monotonic = function() return clock end, to_ms = function(x) r
 stub("libs/libkoreader-lfs", { attributes = nop, dir = nop, mkdir = nop })
 
 local Diary = require("riddle_diarywidget")
+-- образцы знаков v2 (план 2026-12-03-signs-v2): книга виджета в стенде — все знаки обучены
+local SS = require("fixtures.sign_samples")
+local signs = require("riddle.signs")
+local function sign_book_all()
+  local b = {}
+  for _, name in ipairs(signs.LIST) do b[name] = signs.entry(SS[name]) end
+  return b
+end
+local SIGN_BOOK = sign_book_all()
 local TF = require("fixtures.triangle_strokes")
 local RF = require("fixtures.rose_strokes")
 
@@ -194,6 +203,7 @@ local function diary(extra)
   d.dev = { light = fake_light(5), night = night, wifi = wifi, refresh = function() d.refreshes = d.refreshes + 1 end }
   d.controlSources = function() return d.dev end
   d.controller.seal.open = false
+  d.book = SIGN_BOOK
   return d
 end
 
@@ -1044,8 +1054,9 @@ end
 
 -- Знаки управления (спека 2026-11-28-control-signs): ↑ на странице — подсветка на шаг ярче при любой печати, итог —
 -- фраза на месте страницы; страница не уходит ни в модель, ни в печать
-local shapes = require("riddle.sign_shapes")
-local UP = shapes.up[1]
+local sign_book = require("riddle.sign_book")
+local file = require("riddle.file")
+local UP = SS.up[1]
 
 local function revealed_has(d, text)
   for _, s in ipairs(d.revealed) do if s == text then return true end end
@@ -1072,7 +1083,7 @@ end
 function T.test_down_sign_turns_light_off()
   local d = diary()
   d.dev.light = fake_light(3)
-  page_done(d, dissolved(shapes.down[1]))
+  page_done(d, dissolved(SS.down[1]))
   run(1)
   t.eq(d.dev.light.sets[1], 0)
   t.eq(d.revealed[#d.revealed], "Подсветка выключена")
@@ -1154,10 +1165,10 @@ function T.test_sleep_drops_queued_control()
   t.eq(count("riddle: control"), 0)
 end
 
--- полумесяц, квадрат, молния на странице — по одной команде; квадрат без текста, и очередь идёт дальше
-function T.test_moon_toggles_night_mode()
+-- ночь (звезда), квадрат, молния на странице — по одной команде; квадрат без текста, и очередь идёт дальше
+function T.test_night_toggles_night_mode()
   local d = diary()
-  page_done(d, dissolved(shapes.moon[1]))
+  page_done(d, dissolved(SS.night[1]))
   run(1)
   t.eq(d.dev.night.toggles, 1)
   t.eq(d.revealed[#d.revealed], "Ночной режим включён")
@@ -1166,7 +1177,7 @@ end
 
 function T.test_bolt_turns_wifi_off()
   local d = diary()
-  page_done(d, dissolved(shapes.bolt[1]))
+  page_done(d, dissolved(SS.bolt[1]))
   run(1)
   t.eq(#d.dev.wifi.sets, 1)
   t.eq(d.dev.wifi.sets[1], false)
@@ -1175,7 +1186,7 @@ end
 
 function T.test_square_refreshes_silently_queue_goes_on()
   local d = diary()
-  page_done(d, dissolved(shapes.square[1]))
+  page_done(d, dissolved(SS.square[1]))
   run(1)
   t.eq(d.refreshes, 1, "полное обновление")
   t.eq(#d.revealed, 0, "текста нет")
@@ -1316,6 +1327,36 @@ function T.test_device_source_light_via_event()
   package.loaded["ui/event"] = saved
   Device.hasFrontlight, Device.hasWifiToggle, Device.getPowerDevice, UI.broadcastEvent = nil, nil, nil, nil
   t.ok(ok, tostring(err))
+end
+
+-- необученный знак не срабатывает (спека 2026-12-03-signs-v2, «Решено» 2): ↑ без книги — обычная страница для модели
+function T.test_untrained_sign_goes_to_model()
+  local d = diary()
+  d.book = {}
+  local sent = {}
+  d.responder = function(sample) sent[#sent + 1] = sample end
+  page_done(d, dissolved(UP))
+  run(1)
+  t.eq(#d.dev.light.sets, 0, "подсветка не тронута")
+  for _, q in ipairs(d.queue) do t.ok(q.kind ~= "control", "команды нет") end
+  t.eq(#sent, 1, "страница ушла модели")
+  t.eq(sent[1], "/tmp/page.png")
+end
+
+-- книга грузится из каталога знаков; битый файл — в лог по имени, остальные знаки обучены
+function T.test_load_book_from_signs_dir()
+  local d = diary()
+  local dir = tmpdir()
+  t.eq(sign_book.save(dir, "up", SS.up, file.write_atomic), true)
+  local f = assert(io.open(sign_book.path(dir, "bolt"), "wb"))
+  f:write("return {{{p={1,2")
+  f:close()
+  d.signs_dir = dir
+  d:loadBook()
+  t.ok(d.book.up, "↑ обучен")
+  t.eq(d.book.bolt, nil)
+  t.eq(count("riddle: sign file broken bolt"), 1)
+  t.eq(#d.book.up.drawings, signs.N)
 end
 
 t.run(T)

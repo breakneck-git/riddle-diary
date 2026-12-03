@@ -72,6 +72,15 @@ function seal.decode(s)
   return drawings
 end
 
+-- образец -> записан в path: true | nil, err. Одна запись для ключа печати и знаков (riddle.sign_book). Образец,
+-- который формат не прочтёт обратно (координата с экспонентой: table.concat даёт "1e-05"), не пишется — err "encode":
+-- на перезапуске он был бы «битым». write(path, текст) -> true | nil, err (на устройстве file.write_atomic)
+function seal.write(path, drawings, write)
+  local s = seal.encode(drawings)
+  if not seal.decode(s) then return nil, "encode" end
+  return write(path, s)
+end
+
 -- path -> образец | nil, "absent" (файла нет) | nil, "broken" (не читается, битый). Не читается по другой причине,
 -- чем «нет файла», — тоже "broken": порча не должна сбрасывать ключ в режим задания
 function seal.load_key(path)
