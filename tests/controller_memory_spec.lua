@@ -1382,6 +1382,30 @@ function T.test_sign_page_reaches_model_as_text()
   env:close()
 end
 
+-- ревью Task 2, R2: модель, читающая запрос буквально, на странице без картинки ставит "read":"?" и, по READ_FORMAT,
+-- пустой reply — знак ушёл бы в «Чернила расплылись…» и мимо памяти. Фраза знака говорит, что запись уже прочитана
+-- (read — фраза знака) и нужен reply; такая модель отвечает
+function T.test_sign_phrase_tells_model_entry_is_read()
+  local env = make()
+  env.ctrl:seal_toggle()
+  local s = SIGN_TEXTS.signs.yes
+  t.ok(has(s.model, "Запись уже прочитана"), s.model)
+  t.ok(has(s.model, s.read), "фраза read — в запросе: " .. s.model)
+  -- модель по букве запроса: read дан в запросе — его и ставит, с ответом; не дан — «?» и пустой reply
+  env.script = nil
+  env.ctrl.deps.llm_call = function(messages)
+    env.calls[#env.calls + 1] = { messages = messages }
+    local text = user_parts({ messages = messages })
+    if has(text, "Запись уже прочитана") and has(text, s.read) then return { read = s.read, reply = "Понял." } end
+    return { read = "?", reply = "" }
+  end
+  t.eq(env.ctrl:on_page({ sign = "yes" }), "Понял.")
+  local last = env.mem:recent(env.mem:session(env.now), 2)
+  t.eq(last[1].text, s.read, "в память — фраза знака")
+  t.eq(last[2].text, "Понял.")
+  env:close()
+end
+
 -- закрытая печать: знак — тем же закрытым путём, что страница‑картинка: ответ есть, в память ложится столько же
 -- записей, только у пишущего — фраза знака
 function T.test_sign_page_closed_seal_like_png()

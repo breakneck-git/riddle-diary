@@ -1088,6 +1088,32 @@ function T.test_unreadable_answer_to_question_keeps_confirm()
   t.eq(env.ctrl:begin(PNG).stage, "confirm", "вопрос всё ещё ждёт ответа")
 end
 
+-- знак ✓ в ответ на «Так это дневник …?» (знаки v2, ревью Task 2, R1): модели идёт фраза знака вместо картинки, и
+-- read модели может быть «?» — в проверку читаемости идёт фраза знака, «да» модели подтверждает строку
+function T.test_sign_answer_to_question_confirms()
+  local env = bare(R2_LINE)
+  resolve(env, R2_OBJ)
+  env.ctrl:opening_text()
+  local job = env.ctrl:begin({ sign = "yes" })
+  t.eq(job.stage, "confirm")
+  local text = env.ctrl:finish(job, { result = { read = "?", reply = "", yes = true } })
+  t.ok(not in_list(texts.neutral.en.unreadable, text), "не «не разобрать»: " .. tostring(text))
+  t.eq(state_of(env, R2_LINE), "ready")
+end
+
+-- знак на странице, пока персонаж генерируется (stage "gen"): запись — фраза знака, не read модели
+function T.test_sign_page_during_generation_remembered()
+  local env = bare(R2_LINE)
+  local job = env.ctrl:begin({ sign = "yes" })
+  t.eq(job.stage, "gen")
+  local text = env.ctrl:finish(job, { result = { read = "?", reply = "" } })
+  t.ok(not in_list(texts.neutral.ru.unreadable, text) and not in_list(texts.neutral.en.unreadable, text),
+    "не «не разобрать»: " .. tostring(text))
+  local entries = env.mem:recent(job.sid, 5)
+  t.ok(#entries > 0, "запись легла")
+  t.eq(entries[1].text, texts.signs.yes.read)
+end
+
 -- два ответа на вопрос в пути: решение первого не отменяется вторым
 function T.test_second_answer_does_not_overturn_first()
   local env = bare(R2_LINE)
