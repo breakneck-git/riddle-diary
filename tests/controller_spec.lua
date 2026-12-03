@@ -1264,6 +1264,25 @@ function T.test_answer_postpones_idle()
   t.eq(env.ctrl:seal_left(2000 + 1800), nil, "закрытой отсчитывать нечего")
 end
 
+-- страница обучения знака (знаки v2, Task 3) продлевает простой — но истёкшую печать закрывает, а не продлевает, и
+-- закрытую не открывает
+function T.test_seal_touch_extends_only_open_seal()
+  local env = make({ seal = { key = true, minutes = 30 } })
+  env:unlock() -- в 1000
+  env.now_value = 2000
+  t.eq(env.ctrl:seal_touch(), true)
+  t.eq(env.ctrl:seal_left(2000), 1800, "отсчёт от рисунка")
+  env.now_value = 2000 + 1800
+  t.eq(env.ctrl:seal_touch(), false, "срок истёк — не продлевает")
+  t.ok(not env.ctrl.seal_open, "печать закрыта")
+  t.eq(env.ctrl.seal.last_at, 2000, "последняя запись прежняя")
+  t.ok(logged(env, "riddle: seal closed by idle"), table.concat(env.logs, "\n"))
+  env.now_value = 5000
+  t.eq(env.ctrl:seal_touch(), false, "закрытая — false")
+  t.ok(not env.ctrl.seal_open, "и остаётся закрытой")
+  t.eq(env.ctrl.seal.last_at, 2000)
+end
+
 -- Review Focus 3 у контроллера: часы ушли назад — отсчёт заново от «сейчас»; вопрос seal_left видит тот же
 -- отсчёт, что seal_check (одна точка сброса)
 function T.test_seal_left_counts_anew_after_clock_back()

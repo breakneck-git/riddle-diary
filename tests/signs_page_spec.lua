@@ -279,6 +279,37 @@ function T.test_training_drawing_extends_seal()
   t.eq(#files(d.signs_dir), 0)
 end
 
+-- срок печати истёк, а таймер ещё не сработал (ревью mvp, M15/M18): рисунок обучения не продлевает её — печать и
+-- обучение закрыты, файла нет
+function T.test_training_drawing_past_deadline_closes()
+  local d = S.sealed({ key = true, minutes = 1 })
+  d.controller.deps.log = function(msg) S.LOG[#S.LOG + 1] = msg end
+  d.signs_dir, d.book = tmpdir(), {}
+  start_yes(d)
+  draw(d, SS.yes[1])
+  S.clock = S.clock + 120 -- без run: таймер виджета не успел
+  page_done(d, dissolved(SS.yes[2]))
+  t.ok(not d.controller.seal_open, "печать закрыта")
+  t.eq(d.training, nil)
+  t.eq(d.cheat, nil)
+  t.eq(#files(d.signs_dir), 0, "файла знака нет")
+  t.eq(count("riddle: seal closed by idle"), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("riddle: signs close (seal)"), 1)
+end
+
+-- ключ печати на странице обучения (ревью mvp, M6/M8): не переключает печать, а отказ «занят» — знак в пороге ключа
+-- никогда бы не сработал (ключ проверяется первым)
+function T.test_key_on_training_page_taken()
+  local d = S.sealed({ key = true })
+  d.signs_dir, d.book = tmpdir(), {}
+  start_yes(d)
+  draw(d, S.strokes_of(TF, "letter_a")) -- ключ стенда
+  t.ok(d.controller.seal_open, "печать не закрылась")
+  t.ok(d.training, "обучение идёт")
+  t.eq(#d.training.acc, 0, "рисунок не принят")
+  t.eq(d.painted[#d.painted - 1], texts.key_taken, table.concat(d.painted, " | "))
+end
+
 -- под закрытой печатью шпаргалка открывается, но без обучения: касание строки её закрывает
 function T.test_closed_seal_no_training()
   local d = open_diary()
