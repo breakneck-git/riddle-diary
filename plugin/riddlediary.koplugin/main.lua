@@ -278,12 +278,13 @@ local function readStoreFacts()
     end)
 end
 
--- diary open, widget idle: sync only if the last good read is older than sync.STALE_S
-local function maybeSync()
+-- diary open, widget idle: sync only if the last good read is older than sync.STALE_S. cut: the pen has just cut a
+-- running sync (the widget asks once it is quiet) -- the once-a-minute pace does not hold that one back
+local function maybeSync(cut)
     local ok, err = pcall(function()
         if not syncConfig().notion_token then return end
         local now_s = monotonic_s()
-        if state.sync_checked and now_s - state.sync_checked < SYNC_CHECK_S then return end
+        if not cut and state.sync_checked and now_s - state.sync_checked < SYNC_CHECK_S then return end
         state.sync_checked = now_s
         local runner = getRunner()
         if not runner or runner:busy() then return end

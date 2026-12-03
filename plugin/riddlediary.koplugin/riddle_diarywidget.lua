@@ -585,26 +585,35 @@ function Diary:respond(png, cb, wait)
     cb(text, unlocked)
 end
 
+-- background work waits for quiet: the pen up and its page gone (idle_task), no reply appearing, a free runner (a
+-- busy one is waited for, not cancelled), no mode on screen; looked at every followup_s. self[slot] holds the one
+-- pending wait of fn (asked again: planned anew, never twice); hold() -> true: more to wait for
+function Diary:whenQuiet(slot, fn, hold)
+    local function run()
+        if self.cur or self.idle_task or (self.answer and self.answer.phase == "reveal")
+            or (self.runner and self.runner:busy()) or self.map or self.status or (hold and hold()) then
+            self[slot] = self:schedule(CFG.followup_s, run)
+            return
+        end
+        self[slot] = nil
+        fn()
+    end
+    self:cancel(self[slot])
+    self[slot] = self:schedule(CFG.followup_s, run)
+end
+
 -- after the welcome: lore and the summary of the previous session (one more LLM call).
--- Set when the welcome starts; runs on its own timer once the welcome has stopped appearing
--- (revealed, or hurried away by the pen) and never under the moving pen, nor while a page is being
--- written (idle_task: its answer would preempt the summary at once). With a runner the summary's
--- LLM call goes to the subprocess ("summary") and the loop does not wait for it; a busy runner (an
--- answer, a Notion read) is waited for, not cancelled. A failed, timed-out, preempted or killed (pen,
--- sleep: cancelSummary) summary is not saved. A cancelled one is asked again by the next answer's
--- followup; a failed one waits for the next wake-up (the controller, finish_followup).
+-- Set when the welcome starts; runs once quiet (whenQuiet: the welcome revealed or hurried away by
+-- the pen, no page being written -- its answer would preempt the summary at once). With a runner the
+-- summary's LLM call goes to the subprocess ("summary") and the loop does not wait for it. A failed,
+-- timed-out, preempted or killed (pen, sleep: cancelSummary) summary is not saved. A cancelled one is
+-- asked again by the next answer's followup; a failed one waits for the next wake-up (the controller, finish_followup).
 -- A closed diary (no canvas) schedules nothing: a followup finished after the close (its on_done) has
 -- already told the controller, and the next open raises what is still due (maybeStartGen, the next page)
 function Diary:scheduleFollowup()
     local ctl = self.controller
     if not ctl or not self.canvas then return end
-    local function run()
-        if self.cur or self.idle_task or (self.answer and self.answer.phase == "reveal")
-            or (self.runner and self.runner:busy()) or self.map or self.status then
-            self.followup_task = self:schedule(CFG.followup_s, run)
-            return
-        end
-        self.followup_task = nil
+    self:whenQuiet("followup_task", function()
         if self.runner then
             self:startSummary()
             return
@@ -613,9 +622,7 @@ function Diary:scheduleFollowup()
         local ok, err = pcall(ctl.on_unlocked_followup, ctl)
         logger.info(string.format("riddle: unlocked followup %s in %d ms", ok and "done" or ("failed: " .. tostring(err)),
             time.to_ms(now() - t0)))
-    end
-    self:cancel(self.followup_task)
-    self.followup_task = self:schedule(CFG.followup_s, run)
+    end)
 end
 
 -- the followup through the runner: lore and the request here, the LLM call in the subprocess, the
@@ -642,6 +649,15 @@ function Diary:startSummary()
         logger.info("riddle: worker summary failed: " .. tostring(err))
         if ctl:finish_followup(job, nil, err) then self:scheduleFollowup() end
     end
+end
+
+-- the pen cuts a running Notion read; it is asked again once quiet: on_idle(true), the plugin's stale check without
+-- its once-a-minute pace. A page waiting for its answer with the runner still free (no link yet) is not quiet: the
+-- answer would preempt the read at once
+function Diary:cutSync()
+    if not (self.runner and self.runner:busy() == "sync") then return end
+    self.runner:cancel("sync")
+    self:whenQuiet("resync_task", function() self:callIdle(true) end, function() return self.inflight > 0 end)
 end
 
 -- the pen and sleep kill the running followup: the runner does not call its on_done (riddle.worker
@@ -839,14 +855,16 @@ function Diary:finishReveal(a)
 end
 
 -- keep_answer: the reply on screen stays (its layer is not freed); the rest of the page is reset. The seal's idle timer
--- is not the page's: it stays (armSeal)
+-- (armSeal) and the wait to ask a cut Notion read again (cutSync) are not the page's: they stay
 function Diary:resetPage(keep_answer)
     self.epoch = self.epoch + 1
-    local seal_task = self.seal_task
+    local kept = {}
+    if self.seal_task then kept[self.seal_task] = true end
+    if self.resync_task then kept[self.resync_task] = true end
     for fn in pairs(self.tasks) do
-        if fn ~= seal_task then UIManager:unschedule(fn) end
+        if not kept[fn] then UIManager:unschedule(fn) end
     end
-    self.tasks = seal_task and { [seal_task] = true } or {}
+    self.tasks = kept
     self.sink_task, self.idle_task, self.corner_task, self.gc_task, self.followup_task = nil, nil, nil, nil, nil
     self.gc = nil
     self.cur, self.active_slot, self.corner_from, self.dirty = nil, nil, nil, nil
@@ -1224,7 +1242,7 @@ function Diary:penDown(x, y, tv)
     self.idle_task = nil
     -- the pen comes first: the background Notion read and the summary give way (one core on the PW2;
     -- an answer preempts them in the runner)
-    if self.runner then self.runner:cancel("sync") end
+    self:cutSync()
     self:cancelSummary()
     -- on the map a touch at an edge or in the bottom strip moves the field: no ink, no page (riddle_mapview)
     if self.map and self.map:dragStart(x, y) then return end
@@ -1843,6 +1861,13 @@ function Diary:fadeAnswer()
     step()
 end
 
+-- the plugin's background Notion read (main.lua maybeSync); cut: the pen has just cut it
+function Diary:callIdle(cut)
+    if not self.on_idle then return end
+    local ok, err = pcall(self.on_idle, cut)
+    if not ok then logger.warn("riddle: on_idle failed", err) end
+end
+
 -- Nothing on screen, nothing pending: walk the GC forward in small steps so the heap
 -- (touch-frame tables, closures) never ratchets RSS up, without the 190 ms stall of a
 -- full collect. Stops at the end of a GC cycle or at the next touch.
@@ -1851,10 +1876,7 @@ function Diary:maybeIdle()
         or self.status then
         return
     end
-    if self.on_idle then
-        local ok, err = pcall(self.on_idle)
-        if not ok then logger.warn("riddle: on_idle failed", err) end
-    end
+    self:callIdle()
     if self.gc_task then return end
     self:startGcSteps()
     if self.test then self:testIdle() end
