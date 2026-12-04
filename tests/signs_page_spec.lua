@@ -185,6 +185,26 @@ function T.test_training_strokes_not_cheatsheet_taps()
   t.eq(d.training.name, "yes")
 end
 
+-- обучение принимает три разных рисунка (разброс руки — образец): файл, книга, «Запомнил.»; фразы «не похоже» нет; в
+-- лог — расстояние до принятых, ворота промаха и при записи порог с LOO — только числа
+function T.test_train_owner_spread_saved()
+  local d = open_diary()
+  start_yes(d)
+  draw(d, SS.yes[1])
+  draw(d, SS.up[1])
+  draw(d, SS.no[1])
+  t.ok(exists(d.signs_dir .. "/yes.lua"), "файл знака записан")
+  t.ok(d.book.yes, "книга виджета")
+  t.ok(painted(d, "Запомнил."), table.concat(d.painted, " | "))
+  t.ok(not painted(d, texts.key_retry), "фразы «не похоже» нет")
+  t.eq(count("riddle: sign training yes again n=1"), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("riddle: sign training yes again n=2 d="), 1)
+  t.eq(count("gate=dist"), 1)
+  t.eq(count("riddle: sign training yes saved n=3 d=inf gate=count"), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("riddle: sign limit yes="), 1)
+  t.eq(count(" loo="), 1)
+end
+
 function T.test_write_failure_keeps_book()
   local d = open_diary()
   d.write_sign = function() return nil, "disk" end

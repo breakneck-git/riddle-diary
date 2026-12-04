@@ -92,8 +92,9 @@ function T.test_limit_bounds()
       loo = math.max(loo, select(2, glyph.match(d, rest, o)))
     end
     local want = math.max(signs.LIMIT_MIN, math.min(signs.LIMIT_MAX, signs.K * loo))
-    t.ok(math.abs(signs.limit(S[name]) - want) < 1e-9, string.format("%s: %.3f против %.3f", name,
-      signs.limit(S[name]), want))
+    local got, got_loo = signs.limit(S[name])
+    t.ok(math.abs(got - want) < 1e-9, string.format("%s: %.3f против %.3f", name, got, want))
+    t.eq(got_loo, loo, "LOO вторым значением: " .. name)
   end
 end
 
@@ -225,11 +226,23 @@ function T.test_train_key_taken()
   t.eq((signs.train({}, S.yes[1], { key = S.up })), "again", "далеко от ключа — принят")
 end
 
-function T.test_train_unlike_retry()
-  local acc = { S.up[1], S.up[2] }
-  local verdict, acc2 = signs.train(acc, S.yes[1], {})
-  t.eq(verdict, "retry")
-  t.eq(acc2, acc, "принятые прежние")
+-- разброс руки владельца и есть образец (лог Kindle 2026-12-04: второй ↑ 8 раз подряд «не похож», d 7–9): рисунок,
+-- прошедший ворота и ключ, принимается всегда; третьим значением — числа для лога: наименьшее расстояние до принятых и
+-- ворота промаха glyph.match ("count" — другое число штрихов, "dist" — дальше glyph.DIST, nil — похож)
+function T.test_train_accepts_owner_spread()
+  local drawings = { S.up[1], S.yes[1], S.no[1] } -- разные по форме и по числу штрихов
+  local acc, verdicts, near = {}, {}, {}
+  for i, d in ipairs(drawings) do verdicts[i], acc, near[i] = signs.train(acc, d, {}) end
+  t.eq(table.concat(verdicts, ","), "again,again,saved")
+  t.eq(#acc, signs.N)
+  t.eq(near[1], nil, "первому сравнивать не с чем")
+  t.ok(near[2].dist > glyph.DIST and near[2].dist < math.huge, "✓ после ↑: " .. tostring(near[2].dist))
+  t.eq(near[2].gate, "dist")
+  t.eq(near[3].dist, math.huge, "✗ в два штриха не сравним с одноштриховыми")
+  t.eq(near[3].gate, "count")
+  local _, _, alike = signs.train({ S.yes[1] }, S.yes[2], {})
+  t.ok(alike.dist <= glyph.DIST, tostring(alike.dist))
+  t.eq(alike.gate, nil, "похож — ворот промаха нет")
 end
 
 function T.test_train_strokes()

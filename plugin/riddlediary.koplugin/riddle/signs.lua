@@ -38,7 +38,7 @@ signs.MAX_STROKES = glyph.MAX_STROKES
 -- сравнение без своего порога и ворот размера: расстояние как есть
 local RAW = { dist = math.huge, size = 0, measure = glyph.span }
 
--- образцы -> порог знака
+-- образцы -> порог знака, наибольшее расстояние образца до остальных (LOO; для лога обучения)
 function signs.limit(drawings)
   local loo = 0
   for i, d in ipairs(drawings) do
@@ -47,7 +47,7 @@ function signs.limit(drawings)
     local _, dist = glyph.match(d, rest, RAW)
     loo = math.max(loo, dist)
   end
-  return math.max(signs.LIMIT_MIN, math.min(signs.LIMIT_MAX, signs.K * loo))
+  return math.max(signs.LIMIT_MIN, math.min(signs.LIMIT_MAX, signs.K * loo)), loo
 end
 
 -- образцы -> ворота размера знака, px большей стороны рамки
@@ -59,7 +59,7 @@ end
 
 -- образцы -> запись книги: образцы, порог, ворота размера (считаются здесь, в файл не пишутся)
 function signs.entry(drawings)
-  return { drawings = drawings, limit = signs.limit(drawings), size = signs.size(drawings) }
+  return { drawings = drawings, limit = (signs.limit(drawings)), size = signs.size(drawings) }
 end
 
 -- рисунок, книга | nil -> имя единственного знака с долей порога ≤ 1 | false, наименьшая доля (math.huge — ни один
@@ -84,9 +84,12 @@ function signs.detect(strokes, book)
 end
 
 -- обучение на шпаргалке: принятые рисунки (не меняются), новый рисунок, ctx { key = рисунки ключа печати | nil } ->
--- вердикт, принятые после него. Вердикт: "strokes" | "size" | "taken" — ворота glyph.fits по мере знаков; "taken" —
--- ещё рисунок в пороге ключа с запасом KEY_MARGIN (ключ проверяется первым и переключил бы печать); "retry" — не похож
--- на принятые (размер уже проверил fits); иначе принят: "again" — нужен ещё, "saved" — набралось N
+-- вердикт, принятые после него, near | nil. Вердикт: "strokes" | "size" | "taken" — ворота glyph.fits по мере знаков;
+-- "taken" — ещё рисунок в пороге ключа с запасом KEY_MARGIN (ключ проверяется первым и переключил бы печать); иначе
+-- принят: "again" — нужен ещё, "saved" — набралось N. На сходство с принятыми не проверяется: разброс руки владельца и
+-- есть образец (лог Kindle 2026-12-04: второй ↑ владельца от первого — 7–9, «не похож» 8 раз подряд); порог знака
+-- считается по нему (signs.limit). near — только для лога: { dist = наименьшее расстояние до принятых (math.huge — не
+-- сравнимы), gate = ворота промаха glyph.match по glyph.DIST: "count" | "dist" | nil — похож }; nil — принятых нет
 function signs.train(acc, strokes, ctx)
   local ok, why = glyph.fits(strokes, { measure = glyph.span, size = signs.SIZE })
   if not ok then return why, acc end
@@ -94,11 +97,15 @@ function signs.train(acc, strokes, ctx)
   if key and glyph.match(strokes, key, { dist = glyph.DIST + signs.KEY_MARGIN, measure = glyph.span, size = 0 }) then
     return "taken", acc
   end
-  if #acc > 0 and not glyph.match(strokes, acc, { measure = glyph.span, size = 0 }) then return "retry", acc end
+  local near
+  if #acc > 0 then
+    local _, dist, gate = glyph.match(strokes, acc, { measure = glyph.span, size = 0 })
+    near = { dist = dist, gate = gate }
+  end
   local acc2 = {}
   for i, d in ipairs(acc) do acc2[i] = d end
   acc2[#acc2 + 1] = strokes
-  return #acc2 < signs.N and "again" or "saved", acc2
+  return #acc2 < signs.N and "again" or "saved", acc2, near
 end
 
 -- книга -> распознаватель в контракте Diary:isSign (как riddle.triangle и riddle.rose): detect, CRITERIA, MAX_STROKES
