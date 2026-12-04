@@ -471,6 +471,73 @@ function T.test_choice_touch_leaves_no_ink()
   t.eq(d.page, nil)
 end
 
+-- сырые события ядра (Diary:onRawTouch): касание id на slot 0 — down, ведение по points, отпускание
+local function raw_touch(d, id, x, y, points)
+  d.toScreen = function(_, a, b) return a, b end
+  d.keepAwake = S.nop
+  d:onRawTouch({ { slot = 0, id = id, x = x, y = y, timev = S.clock } })
+  for _, p in ipairs(points or {}) do d:onRawTouch({ { slot = 0, id = id, x = p[1], y = p[2], timev = S.clock } }) end
+  d:onRawTouch({ { slot = 0, id = -1, timev = S.clock } })
+end
+
+-- лог Kindle 2026-12-04: одно касание «Знаки ›» открыло шпаргалку, закрыло её «касанием мимо» и оставило точку, которой
+-- ответила модель. Касание, сменившее экран, съедается целиком до отпускания пера
+function T.test_touch_opening_cheat_eaten_whole()
+  local d = open_diary()
+  open_status(d)
+  local s = spy(d)
+  local r = d.status.signs_rect
+  local x, y = r.x + 5, r.y + 5
+  raw_touch(d, 7, x, y, { { x, y }, { x + 1, y + 2 }, { x + 3, y + 4 } })
+  t.ok(d.cheat, "шпаргалка открыта")
+  t.eq(count("riddle: signs close"), 0, table.concat(S.LOG, "\n"))
+  t.eq(#d.strokes, 0, "точки нет")
+  t.eq(d.page, nil, "страницы нет")
+  run(30)
+  t.eq(#s.got, 0, "модели нет")
+  t.ok(d.cheat, "шпаргалка на месте")
+end
+
+-- то же для выбора строки (обучение без точки на первой странице) и для закрытия страницы состояния касанием
+function T.test_touch_changing_screen_leaves_no_dot()
+  local d = open_diary()
+  open_cheat(d)
+  local r = row(d, "yes")
+  S.clock = S.clock + 1 -- мимо защитной паузы после открытия
+  raw_touch(d, 8, 100, r.y + 5, { { 100, r.y + 5 }, { 104, r.y + 9 } })
+  t.ok(d.training, "обучение")
+  t.eq(#d.strokes, 0, "на странице обучения точки нет")
+  run(30)
+  t.ok(d.training, "обучение не прервано случайным касанием")
+  t.eq(count("riddle: signs open (cancel)"), 0, table.concat(S.LOG, "\n"))
+
+  local d2 = open_diary()
+  open_status(d2)
+  local s = spy(d2)
+  raw_touch(d2, 9, 600, 900, { { 600, 900 }, { 603, 905 } })
+  t.eq(d2.status, nil, "страница закрыта")
+  t.eq(#d2.strokes, 0, "точки нет")
+  run(30)
+  t.eq(#s.got, 0, "модели нет")
+end
+
+-- защитная пауза: новое касание раньше CFG.touch_guard_s после смены экрана касанием тоже съедается; позже — как обычно
+function T.test_touch_guard_after_screen_change()
+  local guard = S.Diary.CFG.touch_guard_s
+  t.ok(guard and guard >= 0.3 and guard <= 0.4, "пауза в CFG: " .. tostring(guard))
+  local d = open_diary()
+  open_status(d)
+  local r = d.status.signs_rect
+  raw_touch(d, 10, r.x + 5, r.y + 5)
+  t.ok(d.cheat)
+  S.clock = S.clock + guard / 2
+  raw_touch(d, 11, 700, 1000) -- вне строк: без паузы закрыло бы шпаргалку
+  t.ok(d.cheat, "дребезг в паузе съеден")
+  S.clock = S.clock + guard
+  raw_touch(d, 12, 700, 1000)
+  t.eq(d.cheat, nil, "после паузы касание вне строк — выход")
+end
+
 -- закрытая печать (лог 2026-12-04: четыре касания строк — молчаливый выход): на шпаргалке подсказка; касание строки
 -- не закрывает её и не учит, а показывает подсказку заметно (вся шпаргалка заново); касание вне списка — выход
 function T.test_closed_seal_hint()

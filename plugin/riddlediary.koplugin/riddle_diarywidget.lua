@@ -139,6 +139,7 @@ local CFG = {
     corner_slop = 40,
     corner_trace_s = 6,        -- devmode: raw touch log after a touch in the corner
     margin = 44,
+    touch_guard_s = 0.35,      -- after a touch changed the screen a new touch this soon is eaten too (the pen's bounce; owner 2026-12-04)
     tap_slop_px = 40,          -- a choice (the signs' sheet's rows, «Знаки ›») catches a touch this far off its edge (Diary:pickRow; ≈ 5 mm; owner 2026-12-04: «сделай люфт»)
     prompt_px = 36,
     answer_px = 42,
@@ -878,7 +879,7 @@ function Diary:resetPage(keep_answer)
     self.tasks = kept
     self.sink_task, self.idle_task, self.corner_task, self.gc_task, self.followup_task = nil, nil, nil, nil, nil
     self.gc = nil
-    self.cur, self.active_slot, self.corner_from, self.dirty = nil, nil, nil, nil
+    self.cur, self.active_slot, self.corner_from, self.dirty, self.swallow = nil, nil, nil, nil, nil
     if self.gd then self.gd:dropContacts() end
     if self.answer and not keep_answer then self.answer.layer.bb:free() self.answer = nil end
     local pr = self.prompt
@@ -1184,7 +1185,17 @@ function Diary:onRawTouch(tevs)
     for _, tev in ipairs(tevs) do
         local slot = tev.slot
         if not self.canvas then return end -- the corner exit closed us mid-batch
-        if tev.id == -1 then
+        local sw = self.swallow
+        if sw and sw.slot == slot then
+            -- the rest of a touch that changed the screen, eaten whole up to the pen's lift: its next event would be
+            -- one more pen-down on the new screen (the page reset forgot the slot) -- a «touch off the rows» closing
+            -- the sheet just opened, then a dot the model answers (owner, Kindle log 2026-12-04)
+            if self.devmode then
+                logger.info(string.format("riddle: eaten tev slot=%s id=%s x=%s y=%s", tostring(slot), tostring(tev.id),
+                    tostring(tev.x), tostring(tev.y)))
+            end
+            if tev.id == -1 then self.swallow = nil end
+        elseif tev.id == -1 then
             if self.active_slot == slot then
                 self.active_slot = nil
                 self:penUp(tev.timev)
@@ -1192,8 +1203,19 @@ function Diary:onRawTouch(tevs)
         elseif tev.x and tev.y then
             local x, y = self:toScreen(tev.x, tev.y)
             if self.active_slot == nil then
-                self.active_slot = slot
-                self:penDown(x, y, tev.timev)
+                local guard = self.touch_guard
+                if guard and time.to_s(now() - guard) < CFG.touch_guard_s then
+                    self.swallow = { slot = slot } -- a bounce right after the screen changed
+                    if self.devmode then logger.info("riddle: touch eaten (guard)") end
+                else
+                    self.active_slot = slot
+                    local epoch = self.epoch
+                    self:penDown(x, y, tev.timev)
+                    if self.canvas and self.epoch ~= epoch then
+                        -- the touch changed the screen (a mode opened or closed: resetPage): the rest of it is eaten
+                        self.active_slot, self.swallow, self.touch_guard = nil, { slot = slot }, now()
+                    end
+                end
             elseif self.active_slot == slot then
                 self:penMove(x, y)
             end
