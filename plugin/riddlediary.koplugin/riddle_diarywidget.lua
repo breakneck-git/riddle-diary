@@ -139,6 +139,7 @@ local CFG = {
     corner_slop = 40,
     corner_trace_s = 6,        -- devmode: raw touch log after a touch in the corner
     margin = 44,
+    tap_slop_px = 40,          -- a choice (the signs' sheet's rows, «Знаки ›») catches a touch this far off its edge (Diary:pickRow; ≈ 5 mm; owner 2026-12-04: «сделай люфт»)
     prompt_px = 36,
     answer_px = 42,
     sample_scale = 2,          -- PNG is downscaled by this factor
@@ -1264,7 +1265,7 @@ function Diary:penDown(x, y, tv)
     -- sheet instead, at once (one full refresh: the diary never shows in between)
     if self.status then
         local r = self.status.signs_rect
-        if r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h then
+        if r and self:pickRow({ r }, x, y) then
             self:closeStatus("signs")
             self:openSigns("status")
         else
@@ -1272,17 +1273,17 @@ function Diary:penDown(x, y, tv)
         end
         return
     end
-    -- the signs' sheet: a sign's row starts its training (the seal open or none: the samples are the owner's data), any
-    -- other touch -- or any under a closed seal -- goes back to the diary. No ink either way. While training the sheet is
-    -- gone (self.cheat nil): the pen draws
+    -- the signs' sheet: a sign's row starts its training (the seal open or none: the samples are the owner's data);
+    -- under a closed seal it shows the sheet anew with the seal's hint louder (never a silent exit); a touch off the
+    -- rows goes back to the diary. No ink either way. While training the sheet is gone (self.cheat nil): the pen draws
     if self.cheat then
-        local name
-        for i, r in ipairs(self.cheat.rects) do
-            if y >= r.y and y < r.y + r.h then name = self.cheat.names[i] break end
-        end
+        local i = self:pickRow(self.cheat.rects, x, y)
+        local name = i and self.cheat.names[i]
         local ctl = self.controller
         if name and (not ctl or ctl.seal_open) then
             self:startTraining(name)
+        elseif name then
+            self:openSigns("sealed")
         else
             self:closeSigns("touch")
         end
@@ -2364,12 +2365,24 @@ function Diary:statusModelRow(model)
     self:push(0, r.y, self.w, math.max(bottom, nb) - r.y, "ui")
 end
 
--- the status page's row «Знаки ›» at `top` (spec 2026-12-03-signs-v2, «Решено» 3): not one of the facts' rows; its touch
--- target is its text and half a line around it (a touch anywhere else closes the page, as before) -> the text's bottom
+-- the status page's row «Знаки ›» at `top` (spec 2026-12-03-signs-v2, «Решено» 3): not one of the facts' rows; its
+-- text is a choice (pickRow; a touch anywhere else closes the page, as before) -> the text's bottom
 function Diary:statusSignsRow(top)
-    local r, pad = self:paintText(texts.status_signs, top), self:halfLine()
-    self.status.signs_rect = { x = r.x - pad, y = r.y - pad, w = r.w + 2 * pad, h = r.h + 2 * pad }
+    local r = self:paintText(texts.status_signs, top)
+    self.status.signs_rect = { x = r.x, y = r.y, w = r.w, h = r.h }
     return r.y + r.h
+end
+
+-- a choice among rects (the signs' sheet's rows across the page, «Знаки ›»'s text), touched at x, y: the rect under it,
+-- else the nearest one within CFG.tap_slop_px of its edge (owner 2026-12-04: «сделай люфт. и так на всех где выбрать
+-- надо») -> its index | nil (off them all)
+function Diary:pickRow(rects, x, y)
+    local best, gap = nil, CFG.tap_slop_px
+    for i, r in ipairs(rects) do
+        local d = math.max(r.x - x, x - (r.x + r.w), r.y - y, y - (r.y + r.h), 0)
+        if d <= gap and (not best or d < gap) then best, gap = i, d end
+    end
+    return best
 end
 
 -- half a line of the prompt's face: the gap between a page's blocks
@@ -2415,11 +2428,17 @@ function Diary:openSigns(why, note)
             top = r.y + r.h
         end
         local h = self:paintText(texts.signs_head, top)
-        top = h.y + h.h + self:halfLine()
+        top = h.y + h.h
         -- a trained sign's first sample in a square of a line's height at the row's right, the seal open or none (the
-        -- samples are the owner's data); the rows' text keeps clear of it under any seal (one layout)
+        -- samples are the owner's data); the rows' text keeps clear of it under any seal (one layout). Under a closed
+        -- seal the hint why the rows train nothing; louder after a row's touch (why "sealed")
         local ctl = self.controller
         local show = not ctl or ctl.seal_open
+        if not show then
+            local r = self:paintText(why == "sealed" and texts.signs_sealed_tap or texts.signs_sealed, top)
+            top = r.y + r.h
+        end
+        top = top + self:halfLine()
         local side = 2 * self:halfLine()
         local text_w = self.w - 2 * CFG.margin - side - self:halfLine()
         local rects, names = {}, {}

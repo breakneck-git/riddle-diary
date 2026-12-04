@@ -310,16 +310,6 @@ function T.test_key_on_training_page_taken()
   t.eq(d.painted[#d.painted - 1], texts.key_taken, table.concat(d.painted, " | "))
 end
 
--- под закрытой печатью шпаргалка открывается, но без обучения: касание строки её закрывает
-function T.test_closed_seal_no_training()
-  local d = open_diary()
-  d.controller.seal.open = false
-  open_cheat(d)
-  tap_rect(d, row(d, "yes"))
-  t.eq(d.training, nil)
-  t.eq(d.cheat, nil, "касание закрыло шпаргалку")
-end
-
 -- Review Focus 3: знак‑ответ, пока модель отвечает на прошлую страницу, — отказ «занят», как у страницы
 function T.test_answer_sign_during_inflight_refused()
   local d = open_diary()
@@ -410,6 +400,100 @@ function T.test_each_answer_sign_text()
     t.eq(type(s.got[1]) == "table" and s.got[1].sign, name)
     t.eq(s.samples, 0, "PNG не рисовался: " .. name)
   end
+end
+
+-- люфт выбора (владелец 2026-12-04: «оч сложно коснуться знака»): касание чуть выше первой строки и чуть ниже последней
+-- выбирает ближайшую; дальше запаса CFG.tap_slop_px от списка — выход
+function T.test_cheat_tap_slop()
+  local slop = S.Diary.CFG.tap_slop_px
+  t.ok(slop and slop > 0, "запас в CFG")
+  local d = open_diary()
+  open_cheat(d)
+  local first = row(d, signs.LIST[1])
+  tap(d, 100, first.y - slop + 2)
+  t.eq(d.training and d.training.name, signs.LIST[1], "над первой строкой — первая")
+
+  d = open_diary()
+  open_cheat(d)
+  local name = signs.LIST[#signs.LIST]
+  local last = row(d, name)
+  tap(d, 100, last.y + last.h + slop - 2)
+  t.eq(d.training and d.training.name, name, "под последней строкой — последняя")
+
+  d = open_diary()
+  open_cheat(d)
+  last = row(d, name)
+  tap(d, 100, last.y + last.h + slop + 5)
+  t.eq(d.training, nil)
+  t.eq(d.cheat, nil, "явно вне списка — выход")
+end
+
+-- «Знаки ›»: тот же выбор, что у строк шпаргалки, — запас CFG.tap_slop_px вокруг текста
+function T.test_status_signs_row_slop()
+  local slop = S.Diary.CFG.tap_slop_px
+  local d = open_diary()
+  open_status(d)
+  local r = d.status.signs_rect
+  tap(d, r.x + r.w + slop - 2, r.y + r.h + slop - 2)
+  t.ok(d.cheat, "чуть ниже и правее — шпаргалка")
+
+  d = open_diary()
+  open_status(d)
+  r = d.status.signs_rect
+  tap(d, r.x + 5, r.y + r.h + slop + 5)
+  t.eq(d.cheat, nil, "дальше запаса — нет шпаргалки")
+  t.eq(d.status, nil, "страница закрыта, как раньше")
+end
+
+-- касание, выбравшее строку, и дальнейшее ведение пера не оставляют чернил: ни на шпаргалке, ни после «Знаки ›»
+function T.test_choice_touch_leaves_no_ink()
+  local function drag(d, x, y)
+    d:penDown(x, y)
+    for i = 1, 5 do d:penMove(x + i * 15, y + i * 3) end
+    d:penUp()
+  end
+  local d = open_diary()
+  open_status(d)
+  local r = d.status.signs_rect
+  drag(d, r.x + 5, r.y + 5)
+  t.ok(d.cheat, "шпаргалка")
+  t.eq(#d.strokes, 0, "после «Знаки ›» чернил нет")
+  t.eq(d.page, nil)
+  local y = row(d, "yes")
+  drag(d, 100, y.y + 5)
+  t.ok(d.training, "обучение")
+  t.eq(#d.strokes, 0, "после выбора строки чернил нет")
+  t.eq(d.page, nil)
+  d.controller.seal.open = false
+  d:openSigns("pin")
+  drag(d, 100, row(d, "yes").y + 5)
+  t.eq(#d.strokes, 0, "под закрытой печатью — тоже")
+  t.eq(d.page, nil)
+end
+
+-- закрытая печать (лог 2026-12-04: четыре касания строк — молчаливый выход): на шпаргалке подсказка; касание строки
+-- не закрывает её и не учит, а показывает подсказку заметно (вся шпаргалка заново); касание вне списка — выход
+function T.test_closed_seal_hint()
+  local d = open_diary()
+  d.controller.seal.open = false
+  open_cheat(d)
+  t.ok(painted(d, texts.signs_sealed), table.concat(d.painted, " | "))
+  local pushes = #d.pushes
+  tap_rect(d, row(d, "yes"))
+  t.ok(d.cheat, "шпаргалка осталась")
+  t.eq(d.training, nil, "без обучения")
+  t.ok(painted(d, texts.signs_sealed_tap), table.concat(d.painted, " | "))
+  t.eq(#d.pushes, pushes + 1, "заметно: шпаргалка заново")
+  t.eq(d.pushes[#d.pushes], "full")
+  t.eq(count("riddle: signs open (sealed)"), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("riddle: signs close"), 0)
+  local last = row(d, signs.LIST[#signs.LIST])
+  tap(d, 100, last.y + last.h + S.Diary.CFG.tap_slop_px + 5)
+  t.eq(d.cheat, nil, "вне списка — выход")
+
+  local o = open_diary()
+  open_cheat(o)
+  t.ok(not painted(o, texts.signs_sealed), "при открытой печати подсказки нет")
 end
 
 -- в лог — имя, число, порог; ни одной координаты образцов
