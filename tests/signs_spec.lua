@@ -139,6 +139,30 @@ function T.test_ambiguous_is_no_sign()
     tostring(why.ambiguous))
 end
 
+-- несколько долей ≤ 1: побеждает лучшая, если следующая больше неё не меньше чем в signs.CLEAR раз (живой лог
+-- 2026-12-05: обученная ↑ 7 раз подряд «ambiguous=bolt,up» при долях up 0.25–0.43, bolt 0.83–0.97); иначе знака нет.
+-- Доли из лога задаются порогом записи книги: один образец, расстояние D до рисунка, limit = D / доля
+function T.test_clear_winner_among_hits()
+  t.eq(signs.CLEAR, 1.5)
+  local _, D = glyph.match(S.up[2], { S.up[1] }, { dist = math.huge, size = 0, measure = glyph.span })
+  t.ok(D > 0 and D < math.huge, tostring(D))
+  local function book(shares)
+    local b = {}
+    for name, share in pairs(shares) do b[name] = { drawings = { S.up[1] }, limit = D / share, size = signs.SIZE } end
+    return b
+  end
+  local got, best, why = signs.detect(S.up[2], book({ up = 0.28, bolt = 0.91 }))
+  t.eq(got, "up", "0.28 против 0.91")
+  t.ok(math.abs(best - 0.28) < 1e-9, tostring(best))
+  t.eq(why.ambiguous, nil)
+  t.eq((signs.detect(S.up[2], book({ up = 0.41, wow = 0.76, bolt = 0.87 }))), "up", "0.41 против 0.76 и 0.87")
+  got, _, why = signs.detect(S.up[2], book({ a = 0.8, b = 0.9 }))
+  t.eq(got, false, "0.8 против 0.9")
+  t.eq(why.ambiguous, "a,b")
+  t.eq((signs.detect(S.up[2], book({ a = 0.4, b = 0.62 }))), "a", "чуть больше CLEAR — победа")
+  t.eq((signs.detect(S.up[2], book({ a = 0.4, b = 0.58 }))), false, "чуть меньше CLEAR — нет")
+end
+
 -- why — доля порога по каждому знаку, дошедшему до облака; best — наименьшая доля
 function T.test_why_shares()
   local name, best, why = signs.detect(S.up[1], book_of())

@@ -23,6 +23,9 @@ signs.N = 3
 signs.K = 1.25
 signs.LIMIT_MIN = 1.5
 signs.LIMIT_MAX = 2.5
+-- несколько долей порога ≤ 1: лучшая побеждает, если следующая больше неё не меньше чем в CLEAR раз (живой лог
+-- 2026-12-05: обученная ↑ владельца 0.25–0.43 против молнии 0.83–0.97 — «два знака сразу» 7 раз подряд); иначе знака нет
+signs.CLEAR = 1.5
 -- ворота размера по большей стороне рамки: не меньше SIZE px и не меньше SIZE_SHARE самого мелкого образца
 signs.SIZE = 100
 signs.SIZE_SHARE = 0.5
@@ -62,9 +65,9 @@ function signs.entry(drawings)
   return { drawings = drawings, limit = (signs.limit(drawings)), size = signs.size(drawings) }
 end
 
--- рисунок, книга | nil -> имя единственного знака с долей порога ≤ 1 | false, наименьшая доля (math.huge — ни один
--- знак не дошёл до облака), доли { [имя] = расстояние / порог } по знакам, дошедшим до облака; при двух и больше
--- долях ≤ 1 знака нет, why.ambiguous = "a,b"
+-- рисунок, книга | nil -> имя знака с долей порога ≤ 1 | false, наименьшая доля (math.huge — ни один знак не дошёл до
+-- облака), доли { [имя] = расстояние / порог } по знакам, дошедшим до облака. При двух и больше долях ≤ 1 знак —
+-- лучшая, если следующая больше неё не меньше чем в CLEAR раз; иначе знака нет, why.ambiguous = "a,b"
 function signs.detect(strokes, book)
   local best, why, hits = math.huge, {}, {}
   for name, e in pairs(book or {}) do
@@ -76,6 +79,9 @@ function signs.detect(strokes, book)
     end
   end
   if #hits > 1 then
+    table.sort(hits, function(a, b) return why[a] < why[b] end)
+    local first, second = why[hits[1]], why[hits[2]]
+    if second > first and second >= signs.CLEAR * first then return hits[1], best, why end -- ничья (0 и 0) — не победа
     table.sort(hits)
     why.ambiguous = table.concat(hits, ",")
     return false, best, why
