@@ -6,6 +6,7 @@ local file = require("riddle.file")
 local signs = require("riddle.signs")
 local book = require("riddle.sign_book")
 local S = require("fixtures.sign_samples")
+local V = require("sign_variants")
 
 local T = {}
 
@@ -35,6 +36,23 @@ function T.test_save_load_roundtrip()
   t.eq(b.up.limit, signs.limit(b.up.drawings))
   t.eq(b.up.size, signs.size(b.up.drawings))
   t.eq(b.down, nil, "не записан — не обучен")
+end
+
+-- книга, записанная до правила о несравнимых образцах, пересчитывает порог при загрузке: в файле только рисунки,
+-- порог считает signs.entry — образец с другим числом штрихов в порог не идёт
+function T.test_load_recomputes_limit_over_comparable()
+  local dir = tmpdir()
+  local two = { S.up[1][1], { p = { 300, 400, 460, 400 } } }
+  local tilted = V.moved(S.up[1], 12, 1, 0, 0)
+  t.eq(book.save(dir, "bolt", { S.up[1], two, tilted }, file.write_atomic), true)
+  local f = assert(io.open(book.path(dir, "bolt"), "rb"))
+  local text = f:read("*a")
+  f:close()
+  t.ok(not text:find("limit"), "порог в файл не пишется")
+  local b = book.load(dir, signs.LIST)
+  t.ok(b.bolt.limit < signs.LIMIT_MAX, string.format("порог не зажат в верхний предел: %.3f", b.bolt.limit))
+  t.ok(b.bolt.limit > signs.LIMIT_MIN, "порог из сравнимой пары, не нижний предел")
+  t.eq(b.bolt.limit, (signs.limit(b.bolt.drawings)), "порог посчитан при загрузке")
 end
 
 function T.test_absent_is_untrained()

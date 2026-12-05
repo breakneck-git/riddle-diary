@@ -2558,7 +2558,7 @@ function Diary:trainPage(pg)
         return self:trainScreen(texts.control_failed)
     end
     local entry = signs.entry(acc)
-    logger.info(string.format("riddle: sign limit %s=%.2f loo=%.2f", tr.name, signs.limit(acc)))
+    logger.info(string.format("riddle: sign limit %s=%.2f loo=%.2f bad=%d", tr.name, signs.limit(acc)))
     local book = {}
     for k, v in pairs(self.book or {}) do book[k] = v end
     book[tr.name] = entry

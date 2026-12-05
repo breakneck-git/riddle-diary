@@ -81,8 +81,6 @@ end
 function T.test_limit_bounds()
   t.eq(signs.limit({ S.up[1], S.up[1], S.up[1] }), signs.LIMIT_MIN, "три одинаковых — нижний предел")
   t.eq(signs.limit({ S.up[1], S.bolt[1], S.night[1] }), signs.LIMIT_MAX, "три разных — верхний предел")
-  local two = { S.up[1][1], { p = { 300, 400, 460, 400 } } }
-  t.eq(signs.limit({ S.up[1], two, S.up[2] }), signs.LIMIT_MAX, "образец, несовместимый по штрихам, — верхний предел")
   local o = { dist = math.huge, size = 0 }
   for _, name in ipairs(signs.LIST) do
     local loo = 0
@@ -96,6 +94,29 @@ function T.test_limit_bounds()
     t.ok(math.abs(got - want) < 1e-9, string.format("%s: %.3f против %.3f", name, got, want))
     t.eq(got_loo, loo, "LOO вторым значением: " .. name)
   end
+end
+
+-- образец с другим числом штрихов с остальными не сравним (glyph.match -> math.huge): в LOO не берётся, порог — по
+-- сравнимым парам, третьим значением — сколько пар несравнимы (живой лог 2026-12-05: «sign limit bolt=2.50 loo=inf» —
+-- порог зажимался в LIMIT_MAX, и широкая молния ловила стрелки)
+function T.test_limit_skips_incomparable()
+  local two = { S.up[1][1], { p = { 300, 400, 460, 400 } } }
+  local three = { S.up[1][1], { p = { 300, 400, 460, 400 } }, { p = { 300, 700, 460, 700 } } }
+  local tilted = V.moved(S.up[1], 12, 1, 0, 0)
+  local pair = select(2, glyph.match(S.up[1], { tilted }, { dist = math.huge, size = 0, measure = glyph.span }))
+  local want = signs.K * pair
+  t.ok(want > signs.LIMIT_MIN and want < signs.LIMIT_MAX, string.format("пара внутри пределов: %.3f", want))
+  local limit, loo, bad = signs.limit({ S.up[1], two, tilted })
+  t.ok(math.abs(limit - want) < 1e-9, string.format("порог из сравнимой пары: %.3f против %.3f", limit, want))
+  t.ok(math.abs(loo - pair) < 1e-9, "LOO из сравнимой пары")
+  t.eq(bad, 2, "две пары с двухштриховым несравнимы")
+  limit, loo, bad = signs.limit({ S.up[1], two, three })
+  t.eq(limit, signs.LIMIT_MIN, "сравнимых пар нет — нижний предел, не верхний")
+  t.eq(loo, 0)
+  t.eq(bad, 3)
+  t.eq(select(3, signs.limit(S.up)), 0, "все сравнимы — несравнимых пар нет")
+  local book = { up = signs.entry({ S.up[1], two, tilted }) }
+  t.ok(math.abs(book.up.limit - want) < 1e-9, "запись книги — тот же порог")
 end
 
 -- ворота размера — по большей стороне рамки: половина самого мелкого образца, не меньше SIZE

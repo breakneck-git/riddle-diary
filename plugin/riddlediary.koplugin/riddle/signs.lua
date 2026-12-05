@@ -41,16 +41,22 @@ signs.MAX_STROKES = glyph.MAX_STROKES
 -- сравнение без своего порога и ворот размера: расстояние как есть
 local RAW = { dist = math.huge, size = 0, measure = glyph.span }
 
--- образцы -> порог знака, наибольшее расстояние образца до остальных (LOO; для лога обучения)
+-- образцы -> порог знака, наибольшее расстояние образца до остальных (LOO), сколько пар образцов несравнимы (оба —
+-- для лога обучения). Несравнимое (другое число штрихов, glyph.match -> math.huge) в LOO не берётся: иначе порог
+-- зажимается в LIMIT_MAX (живой лог 2026-12-05: «sign limit bolt=2.50 loo=inf», молния ловила стрелки). Сравнимых пар
+-- нет — LOO 0, порог LIMIT_MIN (узко)
 function signs.limit(drawings)
-  local loo = 0
+  local loo, bad = 0, 0
   for i, d in ipairs(drawings) do
     local rest = {}
-    for j, o in ipairs(drawings) do if j ~= i then rest[#rest + 1] = o end end
+    for j, o in ipairs(drawings) do
+      if j ~= i then rest[#rest + 1] = o end
+      if j > i and select(2, glyph.match(d, { o }, RAW)) == math.huge then bad = bad + 1 end
+    end
     local _, dist = glyph.match(d, rest, RAW)
-    loo = math.max(loo, dist)
+    if dist < math.huge then loo = math.max(loo, dist) end
   end
-  return math.max(signs.LIMIT_MIN, math.min(signs.LIMIT_MAX, signs.K * loo)), loo
+  return math.max(signs.LIMIT_MIN, math.min(signs.LIMIT_MAX, signs.K * loo)), loo, bad
 end
 
 -- образцы -> ворота размера знака, px большей стороны рамки

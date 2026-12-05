@@ -203,6 +203,7 @@ function T.test_train_owner_spread_saved()
   t.eq(count("riddle: sign training yes saved n=3 d=inf gate=count"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: sign limit yes="), 1)
   t.eq(count(" loo="), 1)
+  t.eq(count(" bad=2"), 1, "две пары с двухштриховым «нет» несравнимы: " .. table.concat(S.LOG, "\n"))
 end
 
 function T.test_write_failure_keeps_book()
