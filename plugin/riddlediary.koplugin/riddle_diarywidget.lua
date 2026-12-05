@@ -771,6 +771,7 @@ function Diary:onSuspend()
     self:cancel(self.seal_task)
     self.seal_task = nil
     self:resetPage(keep)
+    self.swallow = nil -- no touch outlives a sleep: its lift may never come
     logger.info("riddle: suspend, page wiped, RSS KB", rssKB(), keep and "(reply kept)" or "")
 end
 
@@ -879,7 +880,11 @@ function Diary:resetPage(keep_answer)
     self.tasks = kept
     self.sink_task, self.idle_task, self.corner_task, self.gc_task, self.followup_task = nil, nil, nil, nil, nil
     self.gc = nil
-    self.cur, self.active_slot, self.corner_from, self.dirty, self.swallow = nil, nil, nil, nil, nil
+    -- a touch still on the glass belongs to the screen just wiped: the rest of it is eaten up to the pen's lift
+    -- (onRawTouch), whoever reset the page -- the pen-down itself (a mode opened or closed) or a timer (a seal's idle, a
+    -- training's end); a new touch right after is eaten too (CFG.touch_guard_s, the pen's bounce)
+    if self.active_slot then self.swallow, self.touch_guard = { slot = self.active_slot }, now() end
+    self.cur, self.active_slot, self.corner_from, self.dirty = nil, nil, nil, nil
     if self.gd then self.gd:dropContacts() end
     if self.answer and not keep_answer then self.answer.layer.bb:free() self.answer = nil end
     local pr = self.prompt
@@ -1209,12 +1214,7 @@ function Diary:onRawTouch(tevs)
                     if self.devmode then logger.info("riddle: touch eaten (guard)") end
                 else
                     self.active_slot = slot
-                    local epoch = self.epoch
-                    self:penDown(x, y, tev.timev)
-                    if self.canvas and self.epoch ~= epoch then
-                        -- the touch changed the screen (a mode opened or closed: resetPage): the rest of it is eaten
-                        self.active_slot, self.swallow, self.touch_guard = nil, { slot = slot }, now()
-                    end
+                    self:penDown(x, y, tev.timev) -- a mode it opens or closes eats the rest of it (resetPage)
                 end
             elseif self.active_slot == slot then
                 self:penMove(x, y)

@@ -541,6 +541,45 @@ function T.test_touch_changing_screen_leaves_no_dot()
   t.eq(#s.got, 0, "модели нет")
 end
 
+-- экран сменил таймер посреди касания (находка mvp к a63540b): перо на странице обучения, печать закрылась по простою —
+-- хвост того же касания не становится штрихом в дневнике; ни страницы, ни ответа
+function T.test_timer_screen_change_eats_touch_tail()
+  local d = S.sealed({ key = true, minutes = 1 })
+  d.signs_dir, d.book = tmpdir(), {}
+  start_yes(d)
+  local s = spy(d)
+  d.toScreen = function(_, a, b) return a, b end
+  d.keepAwake = S.nop
+  local function ev(id, x, y) d:onRawTouch({ { slot = 0, id = id, x = x, y = y, timev = S.clock } }) end
+  ev(20, 300, 300)
+  ev(20, 310, 305)
+  run(61)
+  t.eq(d.training, nil, "печать закрыла обучение")
+  t.ok(not d.controller.seal_open)
+  ev(20, 320, 310)
+  ev(20, 330, 315)
+  ev(-1)
+  t.eq(#d.strokes, 0, "хвост касания не штрих")
+  t.eq(d.page, nil, "страницы нет")
+  run(30)
+  t.eq(#s.got, 0, "модели нет")
+  d:penDown(400, 400) -- следующее касание — снова письмо
+  t.eq(#d.strokes, 1)
+end
+
+-- касание не переживает сон: отпускание пера до сна могло не прийти, первое касание после пробуждения — письмо
+function T.test_touch_not_eaten_after_sleep()
+  local d = open_diary()
+  d.toScreen = function(_, a, b) return a, b end
+  d.keepAwake = S.nop
+  d:onRawTouch({ { slot = 0, id = 30, x = 300, y = 300, timev = S.clock } })
+  d:onSuspend()
+  S.clock = S.clock + 60
+  d:onResume()
+  d:onRawTouch({ { slot = 0, id = 31, x = 400, y = 400, timev = S.clock } })
+  t.eq(#d.strokes, 1, "касание после сна — штрих")
+end
+
 -- защитная пауза: новое касание раньше CFG.touch_guard_s после смены экрана касанием тоже съедается; позже — как обычно
 function T.test_touch_guard_after_screen_change()
   local guard = S.Diary.CFG.touch_guard_s
