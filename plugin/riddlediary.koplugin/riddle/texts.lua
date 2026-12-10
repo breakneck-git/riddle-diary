@@ -353,6 +353,8 @@ texts.sign_untrained = "не обучен: %s"
 texts.sign_draw = "Нарисуй «%s» — %d из %d"
 texts.sign_saved = "Запомнил."
 texts.sign_strokes = "Не больше четырёх штрихов."
+-- рисунок слишком близко к ключу печати (signs.train "key"): не засчитан — это видно и по счётчику «N из 3»
+texts.sign_key = "Не засчитал: слишком похоже на ключ печати."
 
 -- запись не разобрана (read == "?")
 texts.unreadable = {

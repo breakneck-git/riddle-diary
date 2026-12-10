@@ -8,6 +8,7 @@ local signs = require("riddle.signs")
 local glyph = require("riddle.glyph")
 local status = require("riddle.status")
 local SS = require("fixtures.sign_samples")
+local sign_book = require("riddle.sign_book")
 local TF = require("fixtures.triangle_strokes")
 local RF = require("fixtures.rose_strokes")
 
@@ -328,7 +329,9 @@ function T.test_key_on_training_page_taken()
   t.ok(d.controller.seal_open, "печать не закрылась")
   t.ok(d.training, "обучение идёт")
   t.eq(#d.training.acc, 0, "рисунок не принят")
-  t.eq(d.painted[#d.painted - 1], texts.key_taken, table.concat(d.painted, " | "))
+  t.eq(d.painted[#d.painted - 1], texts.sign_key, table.concat(d.painted, " | "))
+  t.eq(d.painted[#d.painted], string.format(texts.sign_draw, texts.signs.yes.label, 1, 3), "счётчик не сдвинулся")
+  t.eq(count("riddle: sign training yes key n=0 key="), 1, table.concat(S.LOG, "\n"))
 end
 
 -- Review Focus 3: знак‑ответ, пока модель отвечает на прошлую страницу, — отказ «занят», как у страницы
@@ -499,6 +502,29 @@ local function raw_touch(d, id, x, y, points)
   d:onRawTouch({ { slot = 0, id = id, x = x, y = y, timev = S.clock } })
   for _, p in ipairs(points or {}) do d:onRawTouch({ { slot = 0, id = id, x = p[1], y = p[2], timev = S.clock } }) end
   d:onRawTouch({ { slot = 0, id = -1, timev = S.clock } })
+end
+
+-- лог Kindle 2026-12-10: молния владельца «тремя рисунками в один штрих» сохранилась тремя несравнимыми образцами
+-- (bad=3). Касание, выбравшее строку, в рисунок не попадает: три молнии одним штрихом — три образца по одному штриху
+function T.test_train_by_touch_one_stroke_samples()
+  local d = open_diary()
+  open_cheat(d)
+  local r = row(d, "bolt")
+  raw_touch(d, 3, r.x + 5, r.y + 5, { { r.x + 6, r.y + 6 } })
+  t.ok(d.training and d.training.name == "bolt", "обучение молнии")
+  run(5)
+  local p = SS.bolt[1][1].p
+  for i = 1, 3 do
+    local pts = {}
+    for k = 3, #p, 2 do pts[#pts + 1] = { p[k] + i * 7, p[k + 1] } end
+    raw_touch(d, 10 + i, p[1] + i * 7, p[2], pts)
+    run(5)
+  end
+  t.ok(exists(d.signs_dir .. "/bolt.lua"), "знак записан: " .. table.concat(S.LOG, "\n"))
+  local b = sign_book.load(d.signs_dir, { "bolt" })
+  t.eq(#b.bolt.drawings, 3)
+  for i, dr in ipairs(b.bolt.drawings) do t.eq(#dr, 1, "образец " .. i .. " — один штрих") end
+  t.eq(count("bad=0"), 1, table.concat(S.LOG, "\n"))
 end
 
 -- лог Kindle 2026-12-04: одно касание «Знаки ›» открыло шпаргалку, закрыло её «касанием мимо» и оставило точку, которой

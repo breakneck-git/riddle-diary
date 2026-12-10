@@ -291,10 +291,13 @@ function T.test_train_triangle_taken()
   t.eq(#acc2, 0)
 end
 
+-- рисунок в пороге ключа печати с запасом — свой вердикт "key" (не «занят», как треугольник): в лог — расстояние до
+-- ключа (живой лог 2026-12-10: молния владельца «taken» 19 раз из 21, причина в логе не видна)
 function T.test_train_key_taken()
-  local verdict, acc2 = signs.train({}, S.up[1], { key = S.up })
-  t.eq(verdict, "taken", "рисунок совпал с ключом печати")
+  local verdict, acc2, near = signs.train({}, S.up[1], { key = S.up })
+  t.eq(verdict, "key", "рисунок совпал с ключом печати")
   t.eq(#acc2, 0)
+  t.eq(near.key, 0, "расстояние до ключа")
   t.eq((signs.train({}, S.yes[1], { key = S.up })), "again", "далеко от ключа — принят")
 end
 

@@ -2532,7 +2532,7 @@ function Diary:trainScreen(note)
 end
 
 -- signs.train's refusals -> their phrases: the seal key's for the same causes
-local TRAIN_NOTE = { strokes = texts.sign_strokes, size = texts.key_bigger, taken = texts.key_taken }
+local TRAIN_NOTE = { strokes = texts.sign_strokes, size = texts.key_bigger, taken = texts.key_taken, key = texts.sign_key }
 
 -- a training page ended (the seal's idle counts from it): an accidental touch -> back to the sheet, nothing written;
 -- else signs.train (the key's drawings from the controller: a sign in the key's reach would never fire, the key goes
@@ -2550,9 +2550,15 @@ function Diary:trainPage(pg)
         return self:openSigns("cancel")
     end
     local verdict, acc, near = signs.train(tr.acc, pg.strokes, { key = ctl and ctl.seal.drawings })
-    -- numbers only, never the drawing: how far it is from the accepted ones and which gate of glyph.match it missed
-    logger.info(string.format("riddle: sign training %s %s n=%d%s", tr.name, verdict, #acc,
-        near and string.format(" d=%.2f gate=%s", near.dist, tostring(near.gate)) or ""))
+    -- numbers only, never the drawing: how far it is from the accepted ones and which gate of glyph.match it missed,
+    -- or how far from the seal's key (refused)
+    local nums = ""
+    if near and near.key then
+        nums = string.format(" key=%.2f", near.key)
+    elseif near then
+        nums = string.format(" d=%.2f gate=%s", near.dist, tostring(near.gate))
+    end
+    logger.info(string.format("riddle: sign training %s %s n=%d%s", tr.name, verdict, #acc, nums))
     if verdict ~= "saved" then
         tr.acc = acc
         return self:trainScreen(TRAIN_NOTE[verdict])

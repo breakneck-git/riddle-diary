@@ -99,7 +99,8 @@ end
 
 -- обучение на шпаргалке: принятые рисунки (не меняются), новый рисунок, ctx { key = рисунки ключа печати | nil } ->
 -- вердикт, принятые после него, near | nil. Вердикт: "strokes" | "size" | "taken" — ворота glyph.fits по мере знаков;
--- "taken" — ещё рисунок в пороге ключа с запасом KEY_MARGIN (ключ проверяется первым и переключил бы печать); иначе
+-- "key" — рисунок в пороге ключа с запасом KEY_MARGIN (ключ проверяется первым и переключил бы печать), near.key —
+-- расстояние до ключа; иначе
 -- принят: "again" — нужен ещё, "saved" — набралось N. На сходство с принятыми не проверяется: разброс руки владельца и
 -- есть образец (лог Kindle 2026-12-04: второй ↑ владельца от первого — 7–9, «не похож» 8 раз подряд); порог знака
 -- считается по нему (signs.limit). near — только для лога: { dist = наименьшее расстояние до принятых (math.huge — не
@@ -108,8 +109,9 @@ function signs.train(acc, strokes, ctx)
   local ok, why = glyph.fits(strokes, { measure = glyph.span, size = signs.SIZE })
   if not ok then return why, acc end
   local key = ctx and ctx.key
-  if key and glyph.match(strokes, key, { dist = glyph.DIST + signs.KEY_MARGIN, measure = glyph.span, size = 0 }) then
-    return "taken", acc
+  if key then
+    local hit, d = glyph.match(strokes, key, { dist = glyph.DIST + signs.KEY_MARGIN, measure = glyph.span, size = 0 })
+    if hit then return "key", acc, { key = d } end
   end
   local near
   if #acc > 0 then
