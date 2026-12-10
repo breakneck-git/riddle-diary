@@ -193,18 +193,36 @@ function T.test_train_owner_spread_saved()
   start_yes(d)
   draw(d, SS.yes[1])
   draw(d, SS.up[1])
-  draw(d, SS.no[1])
+  draw(d, SS.maybe[1])
   t.ok(exists(d.signs_dir .. "/yes.lua"), "файл знака записан")
   t.ok(d.book.yes, "книга виджета")
   t.ok(painted(d, "Запомнил."), table.concat(d.painted, " | "))
   t.ok(not painted(d, texts.key_retry), "фразы «не похоже» нет")
   t.eq(count("riddle: sign training yes again n=1"), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: sign training yes again n=2 d="), 1)
-  t.eq(count("gate=dist"), 1)
-  t.eq(count("riddle: sign training yes saved n=3 d=inf gate=count"), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("gate=dist"), 2)
+  t.eq(count("riddle: sign training yes saved n=3 d="), 1, table.concat(S.LOG, "\n"))
   t.eq(count("riddle: sign limit yes="), 1)
   t.eq(count(" loo="), 1)
-  t.eq(count(" bad=2"), 1, "две пары с двухштриховым «нет» несравнимы: " .. table.concat(S.LOG, "\n"))
+  t.eq(count(" bad=0"), 1, table.concat(S.LOG, "\n"))
+end
+
+-- живой лог 2026-12-10: молния сохранилась тремя несравнимыми образцами (bad=3) — экран сказал «Запомнил.». Рисунок,
+-- несравнимый ни с одним принятым (другое число штрихов), начинает обучение заново: принятые уходят, он — первый, на
+-- экране — почему и «2 из 3». Набор без сравнимых пар не сохраняется
+function T.test_train_other_stroke_count_restarts()
+  local d = open_diary()
+  start_yes(d)
+  draw(d, SS.yes[1])
+  draw(d, SS.no[1]) -- два штриха против одного
+  t.eq(#d.training.acc, 1, "принят только он")
+  t.eq(d.painted[#d.painted - 1], texts.sign_restart, table.concat(d.painted, " | "))
+  t.eq(d.painted[#d.painted], string.format(texts.sign_draw, texts.signs.yes.label, 2, 3))
+  t.eq(count("riddle: sign training yes restart n=1 d=inf gate=count"), 1, table.concat(S.LOG, "\n"))
+  draw(d, SS.no[2])
+  draw(d, SS.no[3])
+  t.ok(exists(d.signs_dir .. "/yes.lua"), "знак записан")
+  t.eq(count(" bad=0"), 1, "все три сравнимы: " .. table.concat(S.LOG, "\n"))
 end
 
 function T.test_write_failure_keeps_book()

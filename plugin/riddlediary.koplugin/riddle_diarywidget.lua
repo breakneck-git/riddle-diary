@@ -2532,7 +2532,8 @@ function Diary:trainScreen(note)
 end
 
 -- signs.train's refusals -> their phrases: the seal key's for the same causes
-local TRAIN_NOTE = { strokes = texts.sign_strokes, size = texts.key_bigger, taken = texts.key_taken, key = texts.sign_key }
+local TRAIN_NOTE = { strokes = texts.sign_strokes, size = texts.key_bigger, taken = texts.key_taken, key = texts.sign_key,
+    restart = texts.sign_restart }
 
 -- a training page ended (the seal's idle counts from it): an accidental touch -> back to the sheet, nothing written;
 -- else signs.train (the key's drawings from the controller: a sign in the key's reach would never fire, the key goes

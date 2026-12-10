@@ -305,7 +305,7 @@ end
 -- прошедший ворота и ключ, принимается всегда; третьим значением — числа для лога: наименьшее расстояние до принятых и
 -- ворота промаха glyph.match ("count" — другое число штрихов, "dist" — дальше glyph.DIST, nil — похож)
 function T.test_train_accepts_owner_spread()
-  local drawings = { S.up[1], S.yes[1], S.no[1] } -- разные по форме и по числу штрихов
+  local drawings = { S.up[1], S.yes[1], S.maybe[1] } -- разные по форме
   local acc, verdicts, near = {}, {}, {}
   for i, d in ipairs(drawings) do verdicts[i], acc, near[i] = signs.train(acc, d, {}) end
   t.eq(table.concat(verdicts, ","), "again,again,saved")
@@ -313,11 +313,23 @@ function T.test_train_accepts_owner_spread()
   t.eq(near[1], nil, "первому сравнивать не с чем")
   t.ok(near[2].dist > glyph.DIST and near[2].dist < math.huge, "✓ после ↑: " .. tostring(near[2].dist))
   t.eq(near[2].gate, "dist")
-  t.eq(near[3].dist, math.huge, "✗ в два штриха не сравним с одноштриховыми")
-  t.eq(near[3].gate, "count")
   local _, _, alike = signs.train({ S.yes[1] }, S.yes[2], {})
   t.ok(alike.dist <= glyph.DIST, tostring(alike.dist))
   t.eq(alike.gate, nil, "похож — ворот промаха нет")
+end
+
+-- рисунок, несравнимый ни с одним принятым (другое число штрихов, glyph.match -> math.huge): обучение заново с него —
+-- набор без сравнимых пар порог по ним не посчитает (живой лог 2026-12-10: bad=3, порог упал в LIMIT_MIN)
+function T.test_train_incomparable_restarts()
+  local acc = { S.up[1], S.yes[1] }
+  local verdict, acc2, near = signs.train(acc, S.no[1], {})
+  t.eq(verdict, "restart")
+  t.eq(#acc2, 1)
+  t.eq(acc2[1], S.no[1], "первый — новый рисунок")
+  t.eq(#acc, 2, "принятые не меняются")
+  t.eq(near.dist, math.huge)
+  t.eq(near.gate, "count")
+  t.eq((signs.train({ S.up[1], S.no[1] }, S.yes[1], {})), "saved", "сравним хоть с одним — принят")
 end
 
 function T.test_train_strokes()
