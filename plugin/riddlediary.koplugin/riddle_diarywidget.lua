@@ -1544,7 +1544,7 @@ function Diary:onPageDone()
     end
     local record -- every page up to the sign's strokes
     if ctl and not ctl.seal_open then
-        if key_try and ctl.seal.drawings then record = false else record = "hits" end
+        if key_try and ctl.seal:opens_by_key() then record = false else record = "hits" end
     end
     if self:isSign(triangle, "triangle", pg.strokes, record) then
         self:queueMode("status", pg, "triangle")

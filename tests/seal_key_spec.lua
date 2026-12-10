@@ -151,6 +151,13 @@ function T.test_setting_interrupted_by_restart()
   t.eq(#env.writes, 0)
 end
 
+-- прочитанный образец — не «битый»: строки о нечитаемом ключе в логе нет
+function T.test_loaded_key_not_logged_unreadable()
+  local env = make(nil, { [KEY] = seal.encode({ SQUARE, SQUARE_AGAIN }) })
+  t.eq(#env.ctl.seal.drawings, 2)
+  t.ok(not logged(env, "riddle: seal key unreadable"), table.concat(env.logs, "\n"))
+end
+
 -- Review Focus 2: битый или недописанный образец не сбрасывает ключ
 function T.test_broken_key_file_stays_closed()
   local env = make(nil, { [KEY] = "return { {{p={1,2," })

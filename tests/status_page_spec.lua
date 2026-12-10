@@ -685,6 +685,18 @@ function T.test_closed_keyed_seal_no_record_of_triangle_key_try()
   t.ok(d.status, "страница состояния открыта")
 end
 
+-- образец не прочитан — сверять нечего, рисунок ключа не уйдёт на диск: под закрытой печатью узнанный знак пишется,
+-- как без ключа
+function T.test_closed_seal_unread_key_records_hit()
+  local d = diary({ load_key = function() return nil, "broken" end })
+  d.devmode, d.rose_dir = true, tmpdir()
+  page_done(d, strokes_of(TF, "letter_a"))
+  t.eq(#files(d.rose_dir), 0, "не знак — файла нет")
+  page_done(d, strokes_of(TF, "equilateral"))
+  t.eq(d.controller.seal_open, false)
+  t.eq(#files(d.rose_dir), 1, "узнанный треугольник записан: " .. table.concat(S.LOG, "\n"))
+end
+
 function T.test_open_keyed_seal_still_records_rose()
   local d = keyed_diary()
   d.devmode, d.rose_dir = true, tmpdir()

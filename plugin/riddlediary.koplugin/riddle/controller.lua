@@ -120,7 +120,7 @@ function Controller:_load_key()
   s:key_loaded(drawings, err)
   if s.setting then
     self:_log("riddle: seal key absent, setting mode")
-  elseif not drawings then
+  elseif not s:opens_by_key() then
     self:_log("riddle: seal key unreadable")
   end
 end
@@ -135,9 +135,8 @@ end
 -- без счётчика попыток. Иначе nil: страница идёт дальше по порядку
 function Controller:key_page(strokes)
   if #strokes == 0 or #strokes > glyph.MAX_STROKES then return nil end
-  local drawings = self.seal.drawings
-  if drawings then
-    local ok, dist, gate = glyph.match(strokes, drawings)
+  if self.seal:opens_by_key() then
+    local ok, dist, gate = glyph.match(strokes, self.seal.drawings)
     if not ok then
       -- промах — строка для подбора порогов на руке владельца: ворота, расстояние, число штрихов попытки; ни координат,
       -- ни числа штрихов и рамки образца
