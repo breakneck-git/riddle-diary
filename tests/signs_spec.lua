@@ -160,28 +160,55 @@ function T.test_ambiguous_is_no_sign()
     tostring(why.ambiguous))
 end
 
--- несколько долей ≤ 1: побеждает лучшая, если следующая больше неё не меньше чем в signs.CLEAR раз (живой лог
--- 2026-12-05: обученная ↑ 7 раз подряд «ambiguous=bolt,up» при долях up 0.25–0.43, bolt 0.83–0.97); иначе знака нет.
--- Доли из лога задаются порогом записи книги: один образец, расстояние D до рисунка, limit = D / доля
+-- несколько знаков в своём пороге (доля ≤ 1): побеждает ближайший по расстоянию, если следующий дальше него не меньше
+-- чем в signs.CLEAR раз; иначе знака нет. Сравнивается само расстояние, не доля: у знаков разные пороги. Книга — по
+-- одному образцу на знак (↑ с наклоном), порог у всех LIMIT_MAX — все в пороге
 function T.test_clear_winner_among_hits()
   t.eq(signs.CLEAR, 1.5)
-  local _, D = glyph.match(S.up[2], { S.up[1] }, { dist = math.huge, size = 0, measure = glyph.span })
-  t.ok(D > 0 and D < math.huge, tostring(D))
-  local function book(shares)
+  local RAW = { dist = math.huge, size = 0, measure = glyph.span }
+  local function at(deg)
+    local d = V.moved(S.up[1], deg, 1, 0, 0)
+    return d, select(2, glyph.match(S.up[1], { d }, RAW))
+  end
+  local function book(degs)
     local b = {}
-    for name, share in pairs(shares) do b[name] = { drawings = { S.up[1] }, limit = D / share, size = signs.SIZE } end
+    for name, deg in pairs(degs) do b[name] = { drawings = { (at(deg)) }, limit = signs.LIMIT_MAX, size = signs.SIZE } end
     return b
   end
-  local got, best, why = signs.detect(S.up[2], book({ up = 0.28, bolt = 0.91 }))
-  t.eq(got, "up", "0.28 против 0.91")
-  t.ok(math.abs(best - 0.28) < 1e-9, tostring(best))
+  local _, d10 = at(10)
+  local _, d15 = at(15)
+  local _, d20 = at(20)
+  t.ok(d20 >= signs.CLEAR * d10 and d20 < signs.CLEAR * d15 and d20 < signs.LIMIT_MAX,
+    string.format("расстояния %.2f %.2f %.2f", d10, d15, d20))
+  local got, _, why = signs.detect(S.up[1], book({ a = 10, b = 20 }))
+  t.eq(got, "a", "вдвое ближе — победа")
   t.eq(why.ambiguous, nil)
-  t.eq((signs.detect(S.up[2], book({ up = 0.41, wow = 0.76, bolt = 0.87 }))), "up", "0.41 против 0.76 и 0.87")
-  got, _, why = signs.detect(S.up[2], book({ a = 0.8, b = 0.9 }))
-  t.eq(got, false, "0.8 против 0.9")
+  t.eq((signs.detect(S.up[1], book({ a = 10, b = 20, c = 20 }))), "a", "следующих двое — та же победа")
+  got, _, why = signs.detect(S.up[1], book({ a = 15, b = 20 }))
+  t.eq(got, false, "ближе меньше чем в CLEAR раз — знака нет")
   t.eq(why.ambiguous, "a,b")
-  t.eq((signs.detect(S.up[2], book({ a = 0.4, b = 0.62 }))), "a", "чуть больше CLEAR — победа")
-  t.eq((signs.detect(S.up[2], book({ a = 0.4, b = 0.58 }))), false, "чуть меньше CLEAR — нет")
+end
+
+-- живой лог 2026-12-10: стрелка ↓ владельца 6 раз из 7 «ambiguous=bolt,down» (down 0.49–0.72, bolt 0.58–0.69), а
+-- молния от стрелки далеко (down 1.41–1.61). Молния обучена рыхло: образцы разные, один в два штриха — порог молнии
+-- LIMIT_MAX, у тугой стрелки — LIMIT_MIN. Доля делит расстояние на свой порог, и широкий порог молнии делал её
+-- «ближе», чем она есть: стрелка ближе к ↓ в 2,4 раза, а по долям — только в 1,4 (< CLEAR)
+function T.test_wide_limit_does_not_steal_arrow()
+  local function st(...) return { p = { ... } } end
+  local hooked = { st(380, 300, 380, 640, 330, 560, 400, 700, 450, 620) } -- молния владельца, похожая на стрелку
+  local wide = { st(500, 250, 300, 480, 480, 480, 280, 750) }
+  local two = { st(460, 250, 320, 480, 440, 480), st(440, 480, 300, 750) }
+  local book = { down = signs.entry(S.down), bolt = signs.entry({ hooked, wide, two }) }
+  t.eq(book.down.limit, signs.LIMIT_MIN)
+  t.eq(book.bolt.limit, signs.LIMIT_MAX)
+  local arrow = V.moved(S.down[1], 9, 1, 0, 0)
+  local _, _, why = signs.detect(arrow, book)
+  t.ok(why.bolt <= 1 and why.bolt < signs.CLEAR * why.down,
+    string.format("доли как в логе: down=%.2f bolt=%.2f", why.down, why.bolt))
+  t.eq((signs.detect(arrow, book)), "down", "стрелка — ↓")
+  t.eq((signs.detect(V.moved(S.down[1], 6, 1, 0, 0), book)), "down")
+  t.eq((signs.detect(V.moved(S.bolt[1], 0, 1, 0, 0), book)), "bolt", "молния — молния")
+  t.eq((signs.detect(S.square[1], book)), false, "чужой штрих — нет знака")
 end
 
 -- why — доля порога по каждому знаку, дошедшему до облака; best — наименьшая доля
