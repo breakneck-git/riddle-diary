@@ -1,6 +1,7 @@
 local t = require("t")
 local json = require("dkjson")
 local llm = require("riddle.llm")
+local app = require("riddle.app") -- потолки пути ответа — те же числа, что на устройстве
 
 local T = {}
 
@@ -1261,7 +1262,8 @@ function T.test_parse_setup_fields_empty_and_long_are_nil()
 end
 
 -- потолок попытки по длине ответа (opts.attempt_base_s + потолок токенов × opts.attempt_per_token_s, не больше
--- attempt_s): повисшее соединение короткого ответа отрезается раньше 12 с, длинный ответ ждёт прежние 12 с.
+-- attempt_s): повисшее соединение короткого ответа отрезается раньше 12 с, длинный ответ ждёт прежние 12 с. База и
+-- шаг — app.ANSWER_ATTEMPT_BASE_S / ANSWER_ATTEMPT_PER_TOKEN_S
 -- post «висит» до своего таймаута; ответ за cost секунд приходит, если cost ≤ таймаута
 local function timed_post(costs, clock)
   return function(url, headers, body, timeout_s, p)
@@ -1284,15 +1286,16 @@ local function sized_call(costs, max_tokens)
   end
   local r, err = llm.call(llm.providers({ gemini_key = "k_gem", providers = { BEAT } }), IMG_MSGS,
     { post = spy, now = function() return clock.now end, budget_s = 25, attempt_s = 12, reserve_s = 7,
-      attempt_base_s = 9, attempt_per_token_s = 0.0075, max_tokens = max_tokens, want_json = true })
+      attempt_base_s = app.ANSWER_ATTEMPT_BASE_S, attempt_per_token_s = app.ANSWER_ATTEMPT_PER_TOKEN_S,
+      max_tokens = max_tokens, want_json = true })
   return r, err, seen, clock.now
 end
 
 function T.test_hung_short_answer_cut_by_size_ceiling()
   local r, err, seen, spent = sized_call({ gemini = "hang", beatapi = 1 })
   t.eq(r and r.reply, "Ответ beatapi.", tostring(err))
-  t.eq(seen[1], 10.5, "200 токенов: 9 + 200 × 0.0075")
-  t.eq(spent, 11.5, "повисший Gemini отрезан на 10,5 с, а не на 12")
+  t.eq(seen[1], 9, "200 токенов: 7,5 + 200 × 0.0075")
+  t.eq(spent, 10, "повисший Gemini отрезан на 9 с, а не на 12")
 end
 
 function T.test_slow_short_answer_within_size_ceiling_kept()
@@ -1301,9 +1304,14 @@ function T.test_slow_short_answer_within_size_ceiling_kept()
   t.eq(r and r.reply, "Ответ gemini.", tostring(err))
 end
 
+function T.test_size_ceiling_grows_with_answer()
+  local _, _, seen = sized_call({ gemini = "hang", beatapi = 1 }, 400)
+  t.eq(seen[1], 10.5, "400 токенов: 7,5 + 3")
+end
+
 function T.test_long_answer_keeps_attempt_ceiling()
   local r, err, seen = sized_call({ gemini = 11.5, beatapi = 1 }, 1500)
-  t.eq(seen[1], 12, "1500 токенов: 9 + 11,25 > 12 — прежний потолок попытки")
+  t.eq(seen[1], 12, "1500 токенов: 7,5 + 11,25 > 12 — прежний потолок попытки")
   t.eq(r and r.reply, "Ответ gemini.", "длинный ответ за 11,5 с не рвётся: " .. tostring(err))
 end
 
@@ -1320,9 +1328,9 @@ function T.test_size_ceiling_uses_provider_max_tokens_and_is_opt_in()
   local post2 = make_post({ reserve = function() return nil, "timeout" end,
     beatapi = function() return 200, ok_json("кто ты", "Я здесь.") end }, log2)
   llm.call(llm.providers({ providers = { GROQ, BEAT } }), IMG_MSGS,
-    { post = post2, now = function() return 0 end, budget_s = 25, attempt_s = 12, reserve_s = 7, attempt_base_s = 9,
-      attempt_per_token_s = 0.0075, want_json = true })
-  t.eq(log2[1].timeout_s, 11.25, "max_tokens провайдера 300: 9 + 2,25")
+    { post = post2, now = function() return 0 end, budget_s = 25, attempt_s = 12, reserve_s = 7,
+      attempt_base_s = app.ANSWER_ATTEMPT_BASE_S, attempt_per_token_s = app.ANSWER_ATTEMPT_PER_TOKEN_S, want_json = true })
+  t.eq(log2[1].timeout_s, 9.75, "max_tokens провайдера 300: 7,5 + 2,25")
 end
 
 -- перегрузка модели через gemini-proxy ------------------------------------------------------------------

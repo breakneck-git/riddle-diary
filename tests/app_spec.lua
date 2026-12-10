@@ -1004,7 +1004,7 @@ function T.test_remote_answer_budget_25s()
 end
 
 -- потолок попытки на пути ответа — по длине ответа: ANSWER_ATTEMPT_BASE_S + потолок токенов × ANSWER_ATTEMPT_PER_TOKEN_S,
--- не больше ANSWER_ATTEMPT_S. Ответ дневника (200 токенов) — 10,5 с; пересказ (1500) — прежние 12 с
+-- не больше ANSWER_ATTEMPT_S. Ответ дневника (200 токенов) — 9 с; пересказ (1500) — прежние 12 с
 function T.test_remote_answer_attempt_ceiling_by_answer_size()
   local env = make({ gemini_key = "km", providers = { BEAT }, seal = stand.key() })
   t.eq(app.ANSWER_ATTEMPT_S, 12)
@@ -1013,8 +1013,8 @@ function T.test_remote_answer_attempt_ceiling_by_answer_size()
   env.script[2] = { body = resp({ read = "кто ты", reply = "Я — страницы." }) }
   local payload = via_pipe(chain:remote_fn(prompt.open("B64", { seal = "closed" }), true)())
   t.eq(payload.result.reply, "Я — страницы.")
-  t.eq(env.posts[1].timeout_s, 10.5, "Gemini на пути ответа (200 токенов) ждёт до 10,5 с")
-  t.eq(env.posts[2].timeout_s, 14.5, "BeatAPI — остаток бюджета 25 с")
+  t.eq(env.posts[1].timeout_s, 9, "Gemini на пути ответа (200 токенов) ждёт до 9 с")
+  t.eq(env.posts[2].timeout_s, 16, "BeatAPI — остаток бюджета 25 с")
   env.script[1] = { hang = true, err = "wantread" }
   env.script[2] = { body = resp({ read = "кто ты", reply = "Я — страницы." }) }
   via_pipe(chain:remote_fn(prompt.open("B64", { seal = "closed" }), false, { max_tokens = 1500 })())
@@ -1758,7 +1758,7 @@ local function unusable_retry_keeps_first(read, reply)
 end
 
 -- генерация персоны (opts.limits = "gen", потолок дочернего CFG.gen_ceil_s = 60 с): ответ на тысячи токенов —
--- свой бюджет 50 с и попытка до 20 с (по длине ответа не урезается); путь ответа — 25 и 10,5 (короткий ответ)
+-- свой бюджет 50 с и попытка до 20 с (по длине ответа не урезается); путь ответа — 25 и 9 (короткий ответ)
 function T.test_remote_gen_budget_and_attempt()
   local env = make({ gemini_key = "km", providers = { BEAT }, seal = stand.key() })
   t.eq(app.GEN_BUDGET_S, 50)
@@ -1772,7 +1772,7 @@ function T.test_remote_gen_budget_and_attempt()
   env.script[1] = { hang = true, err = "timeout" }
   env.script[2] = { body = resp({ read = "кто ты", reply = "Я — страницы." }) }
   chain:remote_fn(prompt.open("B64", { seal = "closed" }), true)()
-  t.eq(env.posts[3].timeout_s, 10.5, "путь ответа — 10,5 с по длине ответа")
+  t.eq(env.posts[3].timeout_s, 9, "путь ответа — 9 с по длине ответа")
 end
 
 function T.test_retry_with_empty_reply_keeps_first_answer()
@@ -1871,7 +1871,7 @@ function T.test_proxy_token_never_reaches_log()
 end
 
 -- gemini-proxy на пути ответа ждёт до ANSWER_PROXY_ATTEMPT_S (7 с); прямой Gemini получает остаток: min(12, 25 − 7 − 7)
-function T.test_remote_answer_hung_proxy_capped_direct_gemini_gets_10_5s()
+function T.test_remote_answer_hung_proxy_capped_direct_gemini_gets_9s()
   local env = make(proxy_cfg(nil, { BEAT }))
   t.eq(app.ANSWER_PROXY_ATTEMPT_S, 7)
   env.script[1] = { hang = true, err = "timeout" }
@@ -1881,7 +1881,7 @@ function T.test_remote_answer_hung_proxy_capped_direct_gemini_gets_10_5s()
   t.eq(payload.result.reply, "Я — страницы.")
   t.eq(env.posts[1].timeout_s, 7, "прокси — потолок 7 с")
   t.ok(env.posts[2].url:find("generativelanguage", 1, true))
-  t.eq(env.posts[2].timeout_s, 10.5, "прямой Gemini — min(11, 10,5 по длине ответа)")
+  t.eq(env.posts[2].timeout_s, 9, "прямой Gemini — min(остаток, 9 по длине ответа)")
   t.ok(env.posts[3].url:find("beatapi", 1, true))
   t.ok(env.posts[3].timeout_s >= app.ANSWER_RESERVE_S, "резерв последнего цел")
 end
@@ -1895,7 +1895,7 @@ function T.test_sync_call_proxy_not_capped_by_answer_ceiling()
   t.eq(env.posts[1].timeout_s, 4, "синхронно — 4 с, как прежде")
 end
 
--- повтор по picks на пути ответа — с тем же потолком попытки по длине ответа (10,5 с), а не прежними 12 с
+-- повтор по picks на пути ответа — с тем же потолком попытки по длине ответа (9 с), а не прежними 12 с
 function T.test_retry_keeps_answer_size_ceiling()
   local env = picks_env()
   env.deps.cfg.providers = { BEAT }
@@ -1904,7 +1904,7 @@ function T.test_retry_keeps_answer_size_ceiling()
   env.script[3] = { body = resp({ read = "что посоветуешь", picks = {}, reply = "Второй." }) }
   page(env, true)
   t.eq(#env.posts, 3, "повтор был: Gemini повис, затем BeatAPI")
-  t.eq(env.posts[2].timeout_s, 10.5, "повтор: потолок попытки по длине ответа")
+  t.eq(env.posts[2].timeout_s, 9, "повтор: потолок попытки по длине ответа")
 end
 
 -- повтор по picks идёт с того же провайдера и с тем же потолком прокси
