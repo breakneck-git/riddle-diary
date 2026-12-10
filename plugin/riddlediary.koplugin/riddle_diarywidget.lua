@@ -2006,6 +2006,11 @@ function Diary:isSign(mod, name, strokes, record)
     return ok
 end
 
+-- a sign's threshold to the log: numbers only (limit, LOO, incomparable pairs), never the samples
+local function logLimit(name, drawings)
+    logger.info(string.format("riddle: sign limit %s=%.2f loo=%.2f bad=%d", name, signs.limit(drawings)))
+end
+
 -- the signs' files: a field for the tests (like rose_dir), else on the device next to the seal's key
 function Diary:signsDir()
     return self.signs_dir or (RIDDLE_DIR .. "/signs")
@@ -2017,6 +2022,9 @@ function Diary:loadBook()
     local broken
     self.book, broken = sign_book.load(self:signsDir(), signs.LIST)
     for _, name in ipairs(broken) do logger.info("riddle: sign file broken " .. name) end
+    for _, name in ipairs(signs.LIST) do
+        if self.book[name] then logLimit(name, self.book[name].drawings) end
+    end
 end
 
 function Diary:isRose(strokes)
@@ -2558,7 +2566,7 @@ function Diary:trainPage(pg)
         return self:trainScreen(texts.control_failed)
     end
     local entry = signs.entry(acc)
-    logger.info(string.format("riddle: sign limit %s=%.2f loo=%.2f bad=%d", tr.name, signs.limit(acc)))
+    logLimit(tr.name, acc)
     local book = {}
     for k, v in pairs(self.book or {}) do book[k] = v end
     book[tr.name] = entry

@@ -1122,6 +1122,9 @@ function T.test_load_book_from_signs_dir()
   t.eq(d.book.bolt, nil)
   t.eq(count("riddle: sign file broken bolt"), 1)
   t.eq(#d.book.up.drawings, signs.N)
+  -- порог каждого знака книги — в лог при загрузке, только числа (как при обучении)
+  t.eq(count(string.format("riddle: sign limit up=%.2f loo=", d.book.up.limit)), 1, table.concat(S.LOG, "\n"))
+  t.eq(count("riddle: sign limit bolt="), 0, "битый знак не в книге")
 end
 
 -- знак‑ответ без контроллера (init не поднялся): ветка sleepy, os.remove на таблице не зовётся
