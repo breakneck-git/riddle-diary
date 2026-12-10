@@ -1172,9 +1172,11 @@ end
 -- просьба о данных (spec §7): ответ закрытой печати с needs_data = true — в окно просьб; набралось seal.ASKS за
 -- seal.ASKS_SPAN — к ответу через пробел фраза texts.key_needed, окно заново. Считается только запрос, собранный без
 -- данных (job.closed: правило needs_data было только в нём), и только при той же печати (эпоха): ответ сдвинутой
--- печати не показывается (_settle). Фраза — только на экран: в память и в связность ложится ответ модели
+-- печати не показывается (_settle). Фраза — только на экран: в память и в связность ложится ответ модели. Ключом
+-- печать не открыть (Seal:opens_by_key) — просьбы не считаются, фразы нет
 function Controller:_data_ask(job, result, reply)
   if not (job.closed and result.needs_data == true and job.epoch == self.seal_epoch) then return reply end
+  if not self.seal:opens_by_key() then return reply end
   if window.push(self.data_asks, self.deps.now(), seal.ASKS_SPAN) < seal.ASKS then return reply end
   self.data_asks = {}
   self:_log("riddle: data asks -> key hint")

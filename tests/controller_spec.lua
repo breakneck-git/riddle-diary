@@ -553,6 +553,7 @@ local function data_env(opts)
   opts.knowledge_text = function()
     return "МЕТКА-ЗНАНИЕ", nil, nil, { block = tasks.block({ { id = "id1", title = "МЕТКА-ЗАДАЧА" } }) }
   end
+  opts.load_key = opts.load_key or function() return { O.owner_01, O.owner_02 } end -- ключ рабочий
   local env = make(opts)
   local m = env.memory
   m.lore = "МЕТКА-ЛОР"
@@ -752,6 +753,21 @@ function T.test_fifth_ask_hint()
   local env = data_env()
   for _, at in ipairs({ 0, 120, 240, 360 }) do t.eq(ask_data(env, 1000 + at), ASK_REPLY) end
   t.eq(ask_data(env, 1000 + 540), hinted(), "5-я за 9 минут — фраза через пробел после ответа")
+end
+
+-- ключом печать не открыть (образец битый или его нет, конфиг печати битый): подсказывать нечего — фразы нет и на
+-- 5-й, и на 10-й просьбе, другой взамен нет
+function T.test_no_hint_when_key_cannot_open()
+  local cases = {
+    ["образец битый"] = { load_key = function() return nil, "broken" end },
+    ["образца нет"] = { load_key = function() return nil, "absent" end },
+    ["конфиг печати битый"] = { seal = { minutes = 5 } },
+  }
+  for name, opts in pairs(cases) do
+    local env = data_env(opts)
+    for i = 0, 9 do t.eq(ask_data(env, 1000 + i * 10), ASK_REPLY, name .. ", просьба " .. i + 1) end
+    t.ok(not logged(env, "riddle: data asks -> key hint"), name)
+  end
 end
 
 -- просьбы старше окна (seal.ASKS_SPAN) уходят: 5 за 11 минут — фразы нет

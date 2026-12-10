@@ -131,6 +131,12 @@ function Seal:key_loaded(drawings, err)
   self.setting = drawings == nil and err == "absent"
 end
 
+-- ключом печать открыть можно: образец прочитан. Битый или отсутствующий образец, битый конфиг (образец не читается
+-- вовсе) — нечем
+function Seal:opens_by_key()
+  return self.drawings ~= nil
+end
+
 -- образец записан: режим кончился, печать открыта
 function Seal:key_saved(drawings, now)
   self.drawings = drawings

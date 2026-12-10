@@ -157,6 +157,7 @@ local function ctl(seal_cfg)
   local memory = Memory.open(os.tmpname())
   env.ctrl = controller.new{
     cfg = { whose = WHOSE, seal = seal_cfg }, -- «Методов»: встроенная персона, генерации нет
+    load_key = function() return { { { p = { 0, 0, 100, 100 } } } } end, -- ключ рабочий (если печать по ключу)
     memory = memory,
     llm_call = function() return assert(table.remove(env.script, 1), "сценарий кончился") end,
     read_file = function() return "PNGBYTES" end,
