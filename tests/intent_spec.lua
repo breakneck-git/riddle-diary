@@ -389,6 +389,24 @@ function T.test_unknown_actions_are_counted()
   t.eq(#l .. "/" .. extra .. "/" .. unknown, "0/0/1", "один объект вместо списка")
 end
 
+-- одно правило, в каком бы виде ни пришло: непустой объект без известного do — чужое действие, массив в списке — мусор
+function T.test_unknown_is_an_object_without_a_known_action_whatever_the_form()
+  for text, want in pairs({
+    ['{"op":"delete"}'] = "0/1", ['[{"op":"delete"}]'] = "0/1",
+    ['{"do":"delete"}'] = "0/1", ['[{"do":"delete"}]'] = "0/1",
+    ['{"actions":[{"do":"append"}]}'] = "0/1",
+    ['{"1":"x"}'] = "0/1", ['[{"1":"x"}]'] = "0/1",
+    ['{"do":"append"}'] = "1/0", ['[{"do":"append"}]'] = "1/0",
+    ['[["x"]]'] = "0/0", ['[[{"do":"append"}]]'] = "0/0", ['[[null,"x"]]'] = "0/0", ['["x"]'] = "0/0",
+    ['[[]]'] = "0/0", ['[{}]'] = "0/0", ['{}'] = "0/0", ['[]'] = "0/0",
+    ['[["x"],{"op":"delete"},{"do":"append"}]'] = "1/1",
+  }) do
+    local l, extra, unknown = intent.list(json.decode(text))
+    t.eq(#l .. "/" .. unknown, want, text)
+    t.eq(extra, 0, text)
+  end
+end
+
 function T.test_more_than_ten()
   local twelve = {}
   for i = 1, 12 do twelve[i] = { ["do"] = "create", base = "Покупки", props = { ["Название"] = "Дело " .. i } } end

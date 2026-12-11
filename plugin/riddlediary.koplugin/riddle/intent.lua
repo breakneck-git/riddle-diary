@@ -266,24 +266,31 @@ local function string_or_nil(v)
   if type(v) == "string" and v:find("%S") then return v end
 end
 
+-- непустой объект JSON, а не массив: ключи объекта — строки, массива — номера
+local function is_object(v)
+  return type(v) == "table" and type(next(v)) == "string"
+end
+
 -- поле write ответа (llm.parse, как есть) -> { {op, base, page, props, text}… } (≤ MAX), сколько сверх MAX отброшено,
--- сколько отброшено чужих действий (do не из OPS: дневник так не умеет, и об этом надо сказать). Мусор — не объекты и
--- пустые объекты — мимо; из намерения берутся только эти поля. Один объект вместо списка — список из него
+-- сколько отброшено чужих действий. Из намерения берутся только эти поля. Правило одно, в каком бы виде поле ни пришло:
+-- один объект вместо списка — список из него; непустой объект без известного do (нет его, не строка, не из OPS) — чужое
+-- действие: дневник так не умеет, и об этом надо сказать; остальное в списке — массив, пустой объект, строка, число,
+-- null — мусор: не действие и не считается
 function intent.list(raw)
   local out, extra, unknown = {}, 0, 0
   if type(raw) ~= "table" then return out, extra, unknown end
-  if raw["do"] ~= nil then raw = { raw } end
+  if is_object(raw) then raw = { raw } end
   -- maxn, не ipairs: null в списке — дырка таблицы, за ней могут быть ещё действия
   for i = 1, table.maxn(raw) do
     local one = raw[i]
-    if type(one) == "table" and OPS[one["do"]] then
+    if is_object(one) and OPS[one["do"]] then
       if #out < intent.MAX then
         out[#out + 1] = { op = one["do"], base = string_or_nil(one.base), page = string_or_nil(one.page),
           props = type(one.props) == "table" and one.props or nil, text = string_or_nil(one.text) }
       else
         extra = extra + 1
       end
-    elseif type(one) == "table" and next(one) ~= nil then
+    elseif is_object(one) then
       unknown = unknown + 1
     end
   end
