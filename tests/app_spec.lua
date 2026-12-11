@@ -2057,6 +2057,18 @@ function T.test_sync_call_proxy_not_capped_by_answer_ceiling()
   t.eq(env.posts[1].timeout_s, 4, "синхронно — 4 с, как прежде")
 end
 
+-- незнакомое имя пределов — ошибка с именем, а не молча синхронные 8 с (call) или путь ответа (remote_fn)
+function T.test_unknown_limits_name_is_an_error()
+  local env = make(proxy_cfg(nil, { BEAT }))
+  env.script[1] = { body = resp({ read = "кто ты", reply = "Я — страницы." }) }
+  local chain = app.chain(env.deps)
+  local ok, err = pcall(chain.call, chain, prompt.open("B64", { seal = "closed" }), true, { limits = "answr" })
+  t.ok(not ok and tostring(err):find("answr", 1, true), "call: " .. tostring(err))
+  t.eq(#env.posts, 0, "запроса не было")
+  ok, err = pcall(chain.remote_fn, chain, prompt.gen_persona("Гермиона"), false, { limits = "gne" })
+  t.ok(not ok and tostring(err):find("gne", 1, true), "remote_fn: " .. tostring(err))
+end
+
 -- повтор по picks на пути ответа — с тем же потолком попытки по длине ответа (9 с), а не прежними 12 с
 function T.test_retry_keeps_answer_size_ceiling()
   local env = picks_env()

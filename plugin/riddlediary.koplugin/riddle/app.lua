@@ -419,9 +419,10 @@ function Chain:_run_retry(providers, messages, want_json, log, on_dead, limits, 
   return result
 end
 
--- пределы цепочки по имени: "answer" — путь ответа (ANSWER_*), "gen" — генерация персоны (GEN_*); другое и nil — nil,
--- синхронные BUDGET_S и потолок попытки llm
+-- пределы цепочки по имени: "answer" — путь ответа (ANSWER_*), "gen" — генерация персоны (GEN_*); nil — nil,
+-- синхронные BUDGET_S и потолок попытки llm; другое имя — ошибка (опечатка не должна молча дать синхронные пределы)
 local function limits_of(name)
+  if name == nil then return nil end
   if name == "gen" then
     return { budget_s = app.GEN_BUDGET_S, attempt_s = app.GEN_ATTEMPT_S, proxy_attempt_s = app.GEN_PROXY_ATTEMPT_S,
       reserve_s = app.GEN_RESERVE_S }
@@ -431,6 +432,7 @@ local function limits_of(name)
       proxy_attempt_s = app.ANSWER_PROXY_ATTEMPT_S, reserve_s = app.ANSWER_RESERVE_S,
       attempt_base_s = app.ANSWER_ATTEMPT_BASE_S, attempt_per_token_s = app.ANSWER_ATTEMPT_PER_TOKEN_S }
   end
+  error("riddle: неизвестные пределы цепочки: " .. tostring(name), 2)
 end
 
 -- opts: { max_tokens } — потолок ответа этого вызова (пересказ сессии); retry — повтор по ответу (_run_retry);
@@ -444,10 +446,11 @@ end
 -- -> fn() для дочернего процесса; fn() -> payload { result, err, logs, dead };
 -- opts: { max_tokens, temperature, retry, reply_optional } — как у call (пересказ сессии; классификация баз —
 -- temperature 0; чтение страницы на карте — reply_optional);
--- повтор (retry) — тоже в дочернем, в общий бюджет ANSWER_BUDGET_S. opts.limits = "gen" — бюджет генерации (GEN_*)
+-- повтор (retry) — тоже в дочернем, в общий бюджет ANSWER_BUDGET_S. opts.limits — имя пределов (limits_of), без него
+-- "answer"; "gen" — бюджет генерации (GEN_*)
 function Chain:remote_fn(messages, want_json, opts)
   local providers = self:_providers()
-  local limits = limits_of(opts and opts.limits == "gen" and "gen" or "answer")
+  local limits = limits_of(opts and opts.limits or "answer")
   return function()
     local logs, dead = {}, {}
     local result, err = self:_run_retry(providers, messages, want_json,
