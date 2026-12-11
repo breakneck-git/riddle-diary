@@ -1191,6 +1191,121 @@ function T.test_knowledge_closed_after_query_error()
   t.ok(conns[1]._closed, "соединение закрыто после ошибки запроса")
 end
 
+-- флаг trove_read: знание из trove.db -------------------------------------------------------------
+
+local TROVE = "tests/fixtures/trove/trove.db"
+
+-- копия фикстуры, в которой выполнен sql
+local function trove_copy(sql)
+  local path = os.tmpname()
+  local from, to = assert(io.open(TROVE, "rb")), assert(io.open(path, "wb"))
+  to:write(from:read("*a"))
+  from:close(); to:close()
+  local conn = require("lua-ljsqlite3/init").open(path, "rw")
+  conn:exec(sql)
+  conn:close()
+  return path
+end
+
+-- токен Notion не нужен; knowledge.sqlite3 без него не открывается
+function T.test_knowledge_from_trove()
+  local env = make({ gemini_key = "km" })
+  env.deps.trove, env.deps.trove_path = true, "tests/fixtures/trove/trove_bodies.db"
+  env.deps.knowledge_path = "/nonexistent/dir/knowledge.sqlite3"
+  env.logs = {}
+  local secs, mode, recent, tasks_ctx = app.knowledge_text(env.deps)()
+  t.eq(mode, "small")
+  t.eq(recent, nil); t.eq(tasks_ctx, nil, "без токена задач нет, как и прежде")
+  t.eq(#secs, 4, "три базы и страницы вне баз")
+  t.eq(secs[2].title, "Shopping")
+  t.eq(secs[4].docs[1].text, "Ideas\n\n- paint the door\n\n- buy a lamp\n")
+  t.eq(#env.logs, 1, table.concat(env.logs, "\n"))
+  t.ok(env.logs[1]:match("^riddle: knowledge small chars=%d+ via=trove$"), env.logs[1])
+end
+
+function T.test_knowledge_from_trove_recent_above_threshold()
+  local knowledge = require("riddle.knowledge")
+  local env = make({ gemini_key = "km" })
+  env.deps.trove, env.deps.trove_path = true, TROVE
+  local was = knowledge.SMALL_CHARS
+  knowledge.SMALL_CHARS = 60
+  local ok, secs, mode = pcall(app.knowledge_text(env.deps))
+  knowledge.SMALL_CHARS = was
+  t.ok(ok, tostring(secs))
+  t.eq(mode, "recent")
+  t.ok(#secs > 0 and #secs < 4, "отобрана часть")
+  local l = logged(env, "riddle: knowledge recent chars=")
+  t.ok(l and l:match("chars=%d+ of %d+ via=trove$"), table.concat(env.logs, "\n"))
+end
+
+-- задачи с флагом — по-прежнему из knowledge.sqlite3; его сбой знание из trove.db не гасит
+function T.test_trove_keeps_tasks_from_knowledge_base()
+  local path = os.tmpname()
+  local K = require("riddle.knowledge").open(path)
+  K:put_snapshot("notion", { { id = "n1", title = "Дела", source = "notion", items = 0 } }, {})
+  K:close()
+  local env = make({ gemini_key = "km", notion_token = "secret_notion_TOKEN1" })
+  env.deps.trove, env.deps.trove_path = true, TROVE
+  env.deps.knowledge_path = path
+  local _, mode, _, tasks_ctx = app.knowledge_text(env.deps)()
+  os.remove(path)
+  t.eq(mode, "small")
+  t.eq(tasks_ctx and tasks_ctx.titles[1], "Дела")
+  env.deps.knowledge_path = "/nonexistent/dir/knowledge.sqlite3"
+  _, mode, _, tasks_ctx = app.knowledge_text(env.deps)()
+  t.eq(mode, "small")
+  t.eq(tasks_ctx, nil)
+  t.ok(logged(env, "riddle: tasks read failed: "), table.concat(env.logs, "\n"))
+end
+
+function T.test_trove_bad_schema_turns_knowledge_off()
+  local path = trove_copy("UPDATE sync_meta SET value = '12' WHERE key IN ('db_schema', 'db_read_schema')")
+  local env = make({ gemini_key = "km" })
+  env.deps.trove, env.deps.trove_path = true, path
+  local text = app.knowledge_text(env.deps)()
+  os.remove(path)
+  t.eq(text, nil)
+  t.ok(logged(env, "riddle: trove read off: schema db=12 read=12 supported=9..11"), table.concat(env.logs, "\n"))
+end
+
+-- сбой запроса после открытия: nil, строка лога без трассировки, соединение закрыто
+function T.test_trove_closed_after_query_error()
+  local sqlite = require("lua-ljsqlite3/init")
+  local path = trove_copy("ALTER TABLE bodies RENAME TO other")
+  local real_open, conns = sqlite.open, {}
+  sqlite.open = function(...)
+    conns[#conns + 1] = real_open(...)
+    return conns[#conns]
+  end
+  local env = make({ gemini_key = "km" })
+  env.deps.trove, env.deps.trove_path = true, path
+  local ok, text = pcall(app.knowledge_text(env.deps))
+  sqlite.open = real_open
+  os.remove(path)
+  t.ok(ok and text == nil, "сбой запроса — nil, не исключение: " .. tostring(text))
+  local l = logged(env, "riddle: trove read off: ")
+  t.ok(l and l:find("no such table: bodies", 1, true) and not l:find("\n", 1, true), table.concat(env.logs, "\n"))
+  t.eq(#conns, 1)
+  t.ok(conns[1]._closed, "соединение закрыто")
+end
+
+function T.test_without_flag_old_path()
+  local env = make({ gemini_key = "km", notion_token = "secret_notion_TOKEN1" })
+  local path = knowledge_db(2, 5)
+  env.deps.knowledge_path, env.deps.trove_path = path, TROVE
+  for _, flag in ipairs({ "нет", "false" }) do
+    env.deps.trove = nil
+    if flag == "false" then env.deps.trove = false end
+    env.logs = {}
+    local secs, mode = app.knowledge_text(env.deps)()
+    t.eq(mode, "small", flag)
+    t.eq(#secs, 1, flag)
+    t.eq(secs[1].docs[1].text, "ффффф", flag)
+    t.eq(env.logs[1], "riddle: knowledge small chars=10", flag)
+  end
+  os.remove(path)
+end
+
 -- ошибка открытия (файл не база): knowledge.open сам закрывает соединение, app его не получает и закрыть не может
 function T.test_knowledge_closed_after_open_error()
   local sqlite = require("lua-ljsqlite3/init")

@@ -143,25 +143,70 @@ end
 -- База открывается на одно чтение и закрывается; любой сбой -> nil и строка лога без секретов.
 -- Четвёртое значение — контекст задач (app.tasks_context) из того же открытия базы; документов нет —
 -- nil, nil, nil, задачи. Сбой чтения задач — задач нет (nil), знание отдаётся как раньше.
--- d: cfg, log; необязательно knowledge_path (по умолчанию knowledge.PATH)
+-- С d.trove знание — из базы Trove (trove.db, только чтение; токен Notion не нужен), задачи — по-прежнему из
+-- базы знаний; trove.db не читается -> nil и строка «trove read off».
+-- d: cfg, log; необязательно knowledge_path (по умолчанию knowledge.PATH), trove, trove_path (trove.PATH)
 function app.knowledge_text(d)
   local secrets = config_secrets(d.cfg)
   local log = d.log or function() end
+
+  -- весь текст ≤ SMALL_CHARS — целиком, больше — недавнее до порога. total — знаков всего; sections(max_chars | nil)
+  -- -> разделы, знаков в них; via — хвост строки лога. -> sections | nil, mode
+  local function by_size(total, sections, via)
+    local small = require("riddle.knowledge").SMALL_CHARS
+    if total == 0 then return nil end
+    if total <= small then
+      log(string.format("riddle: knowledge small chars=%d%s", total, via))
+      return (sections()), "small"
+    end
+    local recent, chars = sections(small)
+    log(string.format("riddle: knowledge recent chars=%d of %d%s", chars, total, via))
+    return recent, "recent"
+  end
+
+  local function trove_text()
+    local trove, docs = require("riddle.trove"), require("riddle.notion_docs")
+    local R, err = trove.open(d.trove_path or trove.PATH)
+    if not R then error(err, 0) end
+    local ok, snap = pcall(R.snapshot, R)
+    R:close()
+    if not ok then error(snap, 0) end
+    local list, total = docs.list(snap), 0
+    for _, doc in ipairs(list) do total = total + doc.chars end
+    return by_size(total, function(max_chars) return docs.sections(list, max_chars) end, " via=trove")
+  end
+
+  local function tasks_only()
+    local knowledge = require("riddle.knowledge")
+    local K = knowledge.open(d.knowledge_path or knowledge.PATH)
+    local ok, tasks_ctx = pcall(app.tasks_context, K, d)
+    K:close()
+    if not ok then error(tasks_ctx, 0) end
+    return tasks_ctx
+  end
+
   return function()
-    if type(d.cfg) ~= "table" or not d.cfg.notion_token then return nil end
+    local has_token = type(d.cfg) == "table" and d.cfg.notion_token
+    if d.trove then
+      local ok, text, mode = pcall(trove_text)
+      if not ok then
+        log("riddle: trove read off: " .. mask(text, secrets))
+        text, mode = nil, nil
+      end
+      local tasks_ctx
+      if has_token then -- без токена базы знаний нет: открытие создало бы пустую
+        local tok, ctx = pcall(tasks_only)
+        if tok then tasks_ctx = ctx else log("riddle: tasks read failed: " .. mask(ctx, secrets)) end
+      end
+      if text == nil or #text == 0 then return nil, nil, nil, tasks_ctx end
+      return text, mode, nil, tasks_ctx
+    end
+    if not has_token then return nil end
     local ok, text, mode, recent, tasks_ctx = pcall(function()
       local knowledge = require("riddle.knowledge")
       local K = knowledge.open(d.knowledge_path or knowledge.PATH)
       local rok, text, mode = pcall(function()
-        local total = K:stats().chars
-        if total == 0 then return nil end
-        if total <= knowledge.SMALL_CHARS then
-          log(string.format("riddle: knowledge small chars=%d", total))
-          return (K:sections()), "small"
-        end
-        local sections, chars = K:sections(knowledge.SMALL_CHARS)
-        log(string.format("riddle: knowledge recent chars=%d of %d", chars, total))
-        return sections, "recent"
+        return by_size(K:stats().chars, function(max_chars) return K:sections(max_chars) end, "")
       end)
       local tok, tasks_ctx = pcall(app.tasks_context, K, d)
       K:close()
@@ -438,8 +483,9 @@ end
 
 -- d: cfg, memory, http, clock (монотонные с), wall (os.time), log, file_mtime;
 -- необязательно: read_file, remove, random, b64, lore_path, devmode (текст read и сырые поля ответа — в лог),
--- knowledge_path (знание из Notion, по умолчанию knowledge.PATH), key_path (образец ключа печати, по умолчанию
--- seal.KEY_PATH; образец пишется только через file.write_atomic)
+-- knowledge_path (знание из Notion, по умолчанию knowledge.PATH), trove (знание — из базы Trove), trove_path (по
+-- умолчанию trove.PATH), key_path (образец ключа печати, по умолчанию seal.KEY_PATH; образец пишется только через
+-- file.write_atomic)
 function app.new_controller(d)
   local chain = app.chain(d)
   return controller.new{

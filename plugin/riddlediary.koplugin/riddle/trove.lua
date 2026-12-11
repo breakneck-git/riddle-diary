@@ -1,0 +1,135 @@
+-- База Trove (trove.db) — локальная копия Notion, которую пишет демон trove-kindle. Здесь она только читается:
+-- открыть на одно чтение, снять снимок одной транзакцией, закрыть.
+-- Страницы снимка — в форме ответа Notion API, поэтому дальше с ними работают notion_text и остальной код.
+local json = require("dkjson")
+local sqlite = require("lua-ljsqlite3/init")
+local nt = require("riddle.notion_text")
+
+local trove = {}
+trove.PATH = "/var/local/trove-kindle/trove.db"
+-- схемы базы, которые читает этот код: границы правила форка readable (src/trove/db.py)
+trove.MIN_READ = 9
+trove.SCHEMA = 11
+-- сколько ждать базу, занятую демоном: чтение идёт на потоке интерфейса
+trove.BUSY_MS = 300
+
+-- псевдоколлекция страниц вне баз (src/trove/db.py, PAGES)
+local PAGES = "pages"
+
+local R = {}
+R.__index = R
+
+-- ошибка SQLite одной строкой: библиотека ставит впереди место в коде, а после текста — трассировку
+local function reason(err)
+  local line = tostring(err):match("^[^\n]*")
+  return line:match("ljsqlite3%[.*$") or line
+end
+
+-- f(row) на каждую строку запроса; row переиспользуется, NULL — nil на своём месте
+local function each(conn, sql_text, f)
+  local stmt = conn:prepare(sql_text)
+  local row = {}
+  while stmt:step(row) do f(row) end
+  stmt:close()
+end
+
+local function decode(text, what)
+  local v = json.decode(text)
+  if type(v) ~= "table" then error("bad json in " .. what, 0) end
+  return v
+end
+
+-- база читается -> nil, иначе причина. Правило форка: схема не старее MIN_READ, а версия, которой она требует от
+-- читателя (db_read_schema; писатель старше этой метки — сама схема), не новее SCHEMA
+local function refusal(conn)
+  local meta = {}
+  each(conn, "SELECT key, value FROM sync_meta WHERE key IN ('db_schema', 'db_read_schema')", function(row)
+    meta[row[1]] = tonumber(row[2])
+  end)
+  local found = meta.db_schema
+  local needs = meta.db_read_schema or found
+  if found and found >= trove.MIN_READ and needs <= trove.SCHEMA then return nil end
+  return string.format("schema db=%s read=%s supported=%d..%d", tostring(found or "-"), tostring(needs or "-"),
+    trove.MIN_READ, trove.SCHEMA)
+end
+
+-- -> R | nil, причина одной строкой
+function trove.open(path)
+  local ok, conn = pcall(sqlite.open, path, "ro")
+  if not ok then return nil, reason(conn) end
+  local read, err = pcall(function()
+    conn:set_busy_timeout(trove.BUSY_MS)
+    return refusal(conn)
+  end)
+  if read and not err then return setmetatable({ conn = conn }, R) end
+  conn:close()
+  return nil, reason(err)
+end
+
+function R:close()
+  if self.conn then
+    self.conn:close()
+    self.conn = nil
+  end
+end
+
+-- строка pages -> page формы Notion API. names — { [id свойства] = имя } схемы базы: свойство не из схемы
+-- отбрасывается (так же — src/trove/flatten.py)
+local function page_of(id, props_json, edited, gone, names)
+  local properties = {}
+  for prop_id, value in pairs(decode(props_json, "pages.props_json")) do
+    if names[prop_id] then properties[names[prop_id]] = value end
+  end
+  return { object = "page", id = id, properties = properties, last_edited_time = edited, in_trash = gone }
+end
+
+local function read_snapshot(conn)
+  local snap = { sources = {}, rows = {}, loose = {}, titles = {}, bodies = {}, slugs = {}, versions = {},
+    body_versions = {} }
+  local names, pages_of = {}, {} -- по id источника: имена свойств; список, куда идут его страницы
+  each(conn, "SELECT id, collection, schema_json FROM data_sources WHERE schema_json IS NOT NULL ORDER BY id",
+    function(row)
+      local id, slug, source = row[1], row[2], decode(row[3], "data_sources.schema_json")
+      if source.in_trash or source.archived then return end
+      names[id] = {}
+      for name, prop in pairs(source.properties or {}) do names[id][prop.id] = name end
+      if slug == PAGES then
+        pages_of[id] = snap.loose
+        return
+      end
+      snap.sources[#snap.sources + 1] = source
+      snap.slugs[id] = slug
+      snap.rows[id] = {}
+      pages_of[id] = snap.rows[id]
+    end)
+  each(conn, "SELECT id, data_source_id, props_json, last_edited_time, gone_at IS NOT NULL, version FROM pages " ..
+    "ORDER BY id", function(row)
+      local id, list = row[1], pages_of[row[2]]
+      if not list then return end
+      local page = page_of(id, row[3], row[4], row[5] == 1, names[row[2]])
+      list[#list + 1] = page
+      snap.versions[id] = row[6]
+      -- название страницы из корзины не отдаётся: иначе живая тёзка стала бы неоднозначной
+      if not page.in_trash then snap.titles[id] = nt.title(page) end
+    end)
+  each(conn, "SELECT page_id, markdown, body_version FROM bodies", function(row)
+    snap.bodies[row[1]] = row[2]
+    snap.body_versions[row[1]] = row[3]
+  end)
+  return snap
+end
+
+-- вся база одной читающей транзакцией: запись демона между запросами в снимок не попадёт. ->
+-- { sources = { источник формы API … }, rows = { [id источника] = { page … } }, loose = { page … } (вне баз),
+--   slugs = { [id источника] = имя коллекции Trove }, titles, bodies (markdown), versions, body_versions — по id
+--   страницы }. Удалённой базы и её строк нет; страница из корзины — в rows/loose с in_trash = true, в titles её нет.
+-- Сбой чтения — error одной строкой
+function R:snapshot()
+  self.conn:exec("BEGIN")
+  local ok, snap = pcall(read_snapshot, self.conn)
+  pcall(self.conn.exec, self.conn, "ROLLBACK") -- читающая транзакция: фиксировать нечего
+  if not ok then error(reason(snap), 0) end
+  return snap
+end
+
+return trove

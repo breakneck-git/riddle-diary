@@ -23,7 +23,7 @@ local DB_PATH = RIDDLE_DIR .. "/diary.sqlite3"
 -- present at launch: the current persona's generated sections are wiped (Controller:forget_persona)
 local FORGET_PATH = RIDDLE_DIR .. "/forget_persona"
 
--- a flag file in RIDDLE_DIR (watch, devmode, no_autostart): present or not
+-- a flag file in RIDDLE_DIR (watch, devmode, no_autostart, trove_read): present or not
 local function flag_present(name)
     local f = io.open(RIDDLE_DIR .. "/" .. name, "r")
     if not f then return false end
@@ -83,6 +83,7 @@ local function getController()
         state.controller = app.new_controller{
             cfg = cfg,
             devmode = flag_present("devmode"),
+            trove = flag_present("trove_read"),
             key_path = testKeyPath(),
             memory = mem,
             http = http,
