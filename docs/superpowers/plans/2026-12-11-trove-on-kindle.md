@@ -166,6 +166,10 @@ def test_bodies_are_in_the_second_file_alone(tmp_path: Path) -> None:
     bodies = {[page_id] = markdown}, slugs = {[source_id] = collection}, versions = {[page_id] = version},
     body_versions = {[page_id] = body_version} }`
   - `R:close()`
+  - `trove.GONE = { 403, 404 }` — ответы Notion самой базе (`sync_state.attempt_http`), после которых её нет. Такая коллекция в
+    снимок не попадает (нет в `sources`, `rows`, `slugs`, `titles`); `bodies` и `body_versions` — по всем страницам, в том числе
+    закрытых баз и корзины: наличие id там не значит, что страница доступна. Страница из корзины — в `rows`/`loose` с
+    `in_trash = true`, в `titles` её нет
   - `notion_docs.list(snap) -> { {id, source_id, source_title, title, edited, text, chars}… }`
   - `notion_docs.sections(list, max_chars | nil) -> sections, chars` — форма `K:sections` (P/riddle/knowledge.lua:342-396)
   - `app.knowledge_text(d)`: новые поля `d.trove` (bool), `d.trove_path`; результат прежний — `sections, mode, nil, tasks_ctx`
