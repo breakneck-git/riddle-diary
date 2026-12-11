@@ -1,0 +1,13 @@
+require("setupkoenv")
+local socket = require("socket"); local SQ3 = require("lua-ljsqlite3/init")
+local t0 = socket.gettime()
+local db = SQ3.open("/var/local/trove-kindle/trove.db", "ro")
+print("journal_mode:", db:rowexec("PRAGMA journal_mode"))
+local t1 = socket.gettime()
+print("pages alive:", tonumber(db:rowexec("SELECT count(*) FROM pages WHERE gone_at IS NULL")))
+local t2 = socket.gettime()
+local r = db:exec("SELECT collection, title FROM data_sources")
+local t3 = socket.gettime()
+for i = 1, #r[1] do print("  ", r[1][i], "|", r[2][i]) end
+db:close()
+print(string.format("open+pragma %.1f ms, count %.1f ms, data_sources %.1f ms, total %.1f ms", (t1-t0)*1000, (t2-t1)*1000, (t3-t2)*1000, (socket.gettime()-t0)*1000))

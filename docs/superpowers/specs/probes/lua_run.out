@@ -1,0 +1,79 @@
+started: pid 20907, its log is /var/local/trove-kindle/daemon.log
+socket after 9s
+srw-rw----    1 0        150              0 Dec 11 18:14 /var/tmp/trove-kindle.sock
+running: pid 20907
+memory: VmRSS 21136 kB, VmHWM 21816 kB; MemFree 19224 kB, with buffers and cache 152352 kB
+database: 404 kB, wal 234 kB
+disk: 24328 kB free in /var/local/trove-kindle, 8192 kB are to stay free
+total 652
+-rw-------    1 0        0              152 Dec 11 18:14 daemon.log
+-rw-------    1 0        0           413696 Dec 11 18:14 trove.db
+-rw-------    1 0        0            32768 Dec 11 18:14 trove.db-shm
+-rw-------    1 0        0           238992 Dec 11 18:14 trove.db-wal
+== B: socket
+client uid:	0
+connect:	0	errno	0
+write:	45	of	45
+request:	{"op":"list_templates","collection":"tasks"}\n
+answer bytes:	53	ends with newline:	true
+answer[1..300]:	{"ok": true, "collection": "tasks", "templates": []}
+
+connect 1.0 ms, connect->answer 515.3 ms
+== B again
+connect:	0	errno	0
+answer bytes:	53	ends with newline:	true
+connect 1.0 ms, connect->answer 1126.2 ms
+== C: sqlite, daemon alive
+ffi.load: rt.so.1 (RTLD_GLOBAL)
+ffi.findlib: sqlite3 [0]
+ffi.load: libs/libsqlite3.so.0
+journal_mode:	wal
+pages alive:	153
+  	pages	|	Pages outside databases
+  	filmy_i_serialy	|	Фильмы и сериалы
+  	tasks	|	tasks
+  	people	|	People
+  	pokupki	|	Покупки
+  	games	|	Games
+  	kulinarnaya_kniga	|	Кулинарная книга
+  	travel_destinations	|	Travel Destinations
+open+pragma 71.2 ms, count 1.7 ms, data_sources 0.8 ms, total 74.1 ms
+running: pid 20907
+memory: VmRSS 21160 kB, VmHWM 21816 kB; MemFree 17604 kB, with buffers and cache 152368 kB
+database: 404 kB, wal 234 kB
+disk: 24328 kB free in /var/local/trove-kindle, 8192 kB are to stay free
+stopped
+stop rc=0
+not running
+database: 404 kB, wal 0 kB
+disk: 24572 kB free in /var/local/trove-kindle, 8192 kB are to stay free
+total 408
+-rw-------    1 0        0              446 Dec 11 18:14 daemon.log
+-rw-------    1 0        0           413696 Dec 11 18:14 trove.db
+started: pid 20910, 24572 kB free in /var/local/trove-kindle
+2026-12-11 18:14:17,725 INFO trove.sync.write: taking writes on /var/tmp/trove-kindle.sock
+2026-12-11 18:14:42,573 INFO trove.db: /var/local/trove-kindle/trove.db: left in rollback mode
+finished: code 0 after 35 s
+database: 404 kB, wal 0 kB
+peak: VmHWM 21816 kB, database 404 kB, wal 238 kB
+least memory: MemFree 17484 kB, with buffers and cache 152164 kB
+least free on disk: 24324 kB
+reader: 12431 12416
+12/11/26-17:37:07 INFO  riddle: sync rss done parent_kb=22436 child_kb=19988 
+12/11/26-17:37:07 INFO  riddle: classify skip candidates=2 pick=yes in 0 ms 
+0
+== C: sqlite, after stop
+ffi.load: rt.so.1 (RTLD_GLOBAL)
+ffi.findlib: sqlite3 [0]
+ffi.load: libs/libsqlite3.so.0
+journal_mode:	delete
+pages alive:	153
+  	pages	|	Pages outside databases
+  	filmy_i_serialy	|	Фильмы и сериалы
+  	tasks	|	tasks
+  	people	|	People
+  	pokupki	|	Покупки
+  	games	|	Games
+  	kulinarnaya_kniga	|	Кулинарная книга
+  	travel_destinations	|	Travel Destinations
+open+pragma 9.0 ms, count 1.6 ms, data_sources 0.8 ms, total 11.8 ms

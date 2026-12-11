@@ -1,0 +1,74 @@
+not running
+drwxr-xr-x    2 501      0             1024 Dec 11 18:14 /var/local/trove-kindle
+total 408
+-rw-------    1 0        0              446 Dec 11 18:14 daemon.log
+-rw-------    1 0        0           413696 Dec 11 18:14 trove.db
+drwxrwsr-x   29 9000     150           1024 Dec 11 14:44 /var/local
+uid=0(root) gid=0(root) groups=0(root)
+sqlite	3.50.2	journal_mode	delete
+columns data_sources: id, collection, title, schema_json, schema_at, schema_prev_json
+columns sync_meta: key, value, updated_at
+columns sync_state: collection, attempt_at, attempt_kind, attempt_error, success_at, full_success_at, full_error, pages_live, window_start, data_rev, attempt_http, full_error_at, bodies_pending, bodies_first_done_at, bodies_sweep_at
+== 1. parent / database_parent
+pages	| top keys: id,object,properties,title
+   parent=ABSENT
+   database_parent=ABSENT
+filmy_i_serialy	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"1a28b0bf-c45c-8068-87b9-cc84e9519f28","type":"database_id"}
+   database_parent={"type":"page_id","page_id":"1908b0bf-c45c-80e3-bb6f-e9d08237a7fb"}
+tasks	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"18f8b0bf-c45c-80c1-95dc-e98097159e6d","type":"database_id"}
+   database_parent={"type":"page_id","page_id":"18f8b0bf-c45c-806e-8e26-dd741eddbede"}
+people	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"d3d8b0bf-c45c-82df-b0d8-014512d331ec","type":"database_id"}
+   database_parent={"type":"workspace","workspace":true}
+pokupki	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"2698b0bf-c45c-802c-a524-f0ea230e10cc","type":"database_id"}
+   database_parent={"type":"page_id","page_id":"2248b0bf-c45c-809c-8419-d183351973b9"}
+games	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"1a48b0bf-c45c-808f-afab-e9e03f6e9c64","type":"database_id"}
+   database_parent={"type":"page_id","page_id":"1a48b0bf-c45c-80e4-b35c-d9a85002acae"}
+kulinarnaya_kniga	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"2698b0bf-c45c-80cc-b818-f85ed288f968","type":"database_id"}
+   database_parent={"type":"page_id","page_id":"e7b93b43-f1dd-4c60-b68c-9085b9da58d9"}
+travel_destinations	| top keys: cover,created_by,created_time,database_parent,database_type,description,icon,id,in_trash,is_inline,last_edited_by,last_edited_time,object,parent,properties,public_url,request_id,title,url
+   parent={"database_id":"2698b0bf-c45c-807c-acca-c7374318ea78","type":"database_id"}
+   database_parent={"type":"page_id","page_id":"1a18b0bf-c45c-8024-89f3-f17316c43ea1"}
+== 2. properties of tasks, pokupki
+-- tasks
+  Assigned To : people
+  Blocked by : relation
+  Blocking : relation
+  Created time : created_time
+  Description : rich_text
+  Due Date : date
+  Name : title
+  Notify : button
+  Status : status | options: Not started; In progress; Done | groups: To-do(1 ids); In progress(1 ids); Complete(1 ids)
+  both : formula
+  notifyed : date
+  Приоритет : status | options: Когда нибудь; Лоу; Дефолт; ВЫСРАЧНА!!1; закрыто | groups: To-do(1 ids); In progress(3 ids); Complete(1 ids)
+-- pokupki
+  Created by : created_by
+  Created time : created_time
+  Last edited by : last_edited_by
+  Last edited time : last_edited_time
+  Name : title
+  Purchase Date : date
+  Status : status | options: Купить; отложено; Куплено | groups: To-do(1 ids); In progress(1 ids); Complete(1 ids)
+  ссылка на товар : url
+== 3. sync_meta, sync_state
+  	db_read_schema	=	5
+  	db_schema	=	11
+  all sync_meta keys: db_read_schema, db_schema, host, integration, process_started_at, process_stopped_at, role, sync_version, timezone
+  	pages	2026-12-11T14:14:20.371Z	2026-12-11T12:58:14.265Z	2LL
+  	filmy_i_serialy	2026-12-11T14:14:17.732Z	2026-12-11T13:12:37.493Z	78LL
+  	tasks	2026-12-11T14:14:22.726Z	2026-12-11T13:12:51.672Z	19LL
+  	people	2026-12-11T14:14:21.456Z	2026-12-11T13:12:49.187Z	3LL
+  	pokupki	2026-12-11T14:14:22.110Z	2026-12-11T13:12:50.445Z	3LL
+  	games	2026-12-11T14:14:18.426Z	2026-12-11T13:12:41.582Z	9LL
+  	kulinarnaya_kniga	2026-12-11T14:14:19.757Z	2026-12-11T13:12:43.755Z	17LL
+  	travel_destinations	2026-12-11T14:14:23.651Z	2026-12-11T13:12:54.460Z	29LL
+total 408
+-rw-------    1 0        0              446 Dec 11 18:14 daemon.log
+-rw-------    1 0        0           413696 Dec 11 18:14 trove.db
