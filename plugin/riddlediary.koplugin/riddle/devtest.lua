@@ -29,6 +29,10 @@
 -- (N), tiny — мелкий (меньше glyph.SIZE, но не случайное касание), triangle — треугольник. Образец ключа в этом режиме
 -- лежит отдельно: /mnt/us/riddle/test/seal_key.lua (app.test_key_path), ключ владельца не трогается. В лог на каждую
 -- страницу "riddle: devtest seal page <имя> -> <первые слова фразы | nil>" (штрихов и PNG в логе нет).
+-- Записи без пера при открытой печати: "seal=A,A2 feed=5 set=notion" — знаки рисуются до первого, который открыл печать
+-- (образца ещё нет — A и A2 его задают, есть с прошлого раза — хватает A), затем подача feed= со всеми её ключами; в
+-- конце печать закрывается тем же знаком. Порядок частей — seal=, потом feed=; set= обязателен. Печать не открылась или
+-- закрылась посреди подачи (простой) — строка ERROR, остальные записи не подаются. Ключ — тестовый, как у seal=
 -- new=1 — перед первым образцом начинается новая сессия разговора, как после паузы > 4 ч (память
 -- видит «сейчас» на 5 ч позже последней записи); история прошлой сессии цела, но в recent не идёт.
 
@@ -172,6 +176,19 @@ function devtest.parseSeal(s)
     local out = {}
     for name in list:gmatch("[^,]+") do out[#out + 1] = name end
     return out
+end
+
+-- "seal=<names> feed=N set=NAME …" in one line: the signs open the seal, then the feed runs under it -> what parseFeed
+-- gives | nil (not such a line) | false, why (a broken one)
+function devtest.parseSealFeed(s)
+    local at_seal, at_feed = s:find("seal=", 1, true), s:find("feed=", 1, true)
+    if not (at_seal and at_feed) then return nil end
+    if at_feed < at_seal then return false, "seal= goes before feed=" end
+    if not devtest.parseSeal(s) then return false, "seal= names no page" end
+    local o = devtest.parseFeed(s)
+    if not o then return false, "feed= needs a number" end
+    if not o.set then return false, "set=<name> is required (letters, digits, _ and - only)" end
+    return o
 end
 
 -- a polyline through the corners V (every ~6 px a point, a deterministic wobble of amp px instead of math.random)
@@ -323,6 +340,10 @@ function devtest.install(Diary, h)
         local s = f:read("*a") or ""
         f:close()
         os.remove(RIDDLE_DIR .. "/testmode")
+        if devtest.parseSealFeed(s) ~= nil then
+            self:testSealFeed(s)
+            return
+        end
         if devtest.parseFeed(s) then
             self:testFeed(s)
             return
@@ -494,9 +515,16 @@ function devtest.install(Diary, h)
         return strokes
     end
 
-    -- feed: PNGs straight into the controller; nothing is drawn, the screen never changes
+    local function samplesDir(o)
+        return RIDDLE_DIR .. "/devsamples" .. (o.set and "/" .. o.set or "")
+    end
+
+    -- feed: PNGs straight into the controller; nothing is drawn, the screen never changes.
+    -- self.seal_sign (testSealFeed): the sign that opened the seal for this feed -- the feed stops once the seal is
+    -- closed, and the sign shuts it in the end (on_sleep alone does so only under its own rule)
     function Diary:testFeed(s)
-        local ctl = self.controller
+        local ctl, sign = self.controller, self.seal_sign
+        self.seal_sign = nil
         if not ctl then
             logger.warn("riddle: FEED no controller")
             return
@@ -513,7 +541,7 @@ function devtest.install(Diary, h)
             -- «сейчас» на 5 ч вперёд, она заводит сессию; реплики потом пишутся с настоящим временем
             ctl.deps.memory:session(ctl.deps.now() + 5 * 3600)
         end
-        local dir = RIDDLE_DIR .. "/devsamples" .. (o.set and "/" .. o.set or "")
+        local dir = samplesDir(o)
         local files = listSamples(dir)
         local times, i = {}, 0
         local rss0 = rssKB()
@@ -528,8 +556,13 @@ function devtest.install(Diary, h)
             if i > n then
                 table.sort(times)
                 ctl:on_sleep()
+                if sign and ctl.seal_open then ctl:key_page(devtest.sealFigure(sign)) end
                 logger.info(string.format("riddle: FEED done %d requests p50=%d p90=%d max=%d ms, RSS KB %d -> %d, seal locked",
                     #times, percentile(times, 0.5), percentile(times, 0.9), times[#times] or -1, rss0, rssKB()))
+                return
+            end
+            if sign and not ctl.seal_open then
+                logger.err(string.format("riddle: FEED stopped at %d/%d: seal closed", i, n))
                 return
             end
             local path, what
@@ -788,9 +821,11 @@ function devtest.install(Diary, h)
     -- seal=<names>: the pages of the checklist, one pen page per name. A page is over when its phrase is on screen (or
     -- the status page opened -- it is closed by a touch's way: closeStatus), a quiet page (tiny: nobody answers it) --
     -- after SEAL_QUIET_S. A phrase that never comes is logged as nil after ROSE_WAIT_S. Names are checked before the
-    -- first stroke: a typo draws nothing. Sleep aborts the run, as in runSignRounds
+    -- first stroke: a typo draws nothing. Sleep aborts the run, as in runSignRounds.
+    -- opened (testSealFeed): the pages are drawn only until the seal is open; opened(name of the last page | nil: none
+    -- was drawn) is called when the run is done, not when it was aborted
     local SEAL_QUIET_S, SEAL_PAUSE_S = 8, 3
-    function Diary:testSeal(s)
+    function Diary:testSeal(s, opened)
         -- the controller is built once per process, at launch; the sample's path is fixed then (main.lua testKeyPath). A
         -- testmode written after the launch finds the owner's controller: its "set the key" mode would write the owner's file
         local ctl = self.controller
@@ -830,11 +865,12 @@ function devtest.install(Diary, h)
                 return
             end
             if not awake() then return over("aborted (sleep)") end
-            i = i + 1
-            if i > #names then
-                i = #names
-                return over("done")
+            if i == #names or (opened and ctl.seal_open) then
+                over("done")
+                if opened then opened(names[i]) end
+                return
             end
+            i = i + 1
             local name = names[i]
             run.phrase = nil
             local points = toPoints(devtest.sealFigure(name))
@@ -864,6 +900,25 @@ function devtest.install(Diary, h)
         end
         logger.info(string.format("riddle: devtest seal start pages=%d", #names))
         self:roseSchedule(2, page)
+    end
+
+    -- seal=<names> feed=N set=NAME: the signs open the seal the pen's way (testSeal), then the feed runs under it. Checked
+    -- before the first stroke: a broken line or a set without samples must not leave the seal open for nothing
+    function Diary:testSealFeed(s)
+        local function refuse(why) logger.err("riddle: devtest seal+feed: " .. why) end
+        local o, why = devtest.parseSealFeed(s)
+        if not o then return refuse(why .. " - nothing was drawn") end
+        if #listSamples(samplesDir(o)) == 0 then
+            return refuse("no samples in " .. samplesDir(o) .. " - nothing was drawn")
+        end
+        self:testSeal(s, function(name)
+            local ctl = self.controller
+            if not ctl.seal_open then
+                return refuse("seal did not open, nothing was fed (" .. ctl.key_path .. " may hold another sign: remove it)")
+            end
+            self.seal_sign = name -- nil: no page was drawn, the seal was open before the run (there is none) -- it stays so
+            self:testFeed(s)
+        end)
     end
 
 end

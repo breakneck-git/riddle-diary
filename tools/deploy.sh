@@ -5,7 +5,8 @@
 # By default devmode is REMOVED before the restart: the new process runs without the devtest harness and
 # without the verbose read log. --dev (or a testmode string, which only devtest understands) creates
 # /mnt/us/riddle/devmode instead: watcher plus debug, and the devtest sample sets of tools/devsets/ go to
-# /mnt/us/riddle/devsamples/<set>/ (devtest "feed=N set=<set>").
+# /mnt/us/riddle/devsamples/<set>/ (devtest "feed=N set=<set>"). The same feed under an open seal (the test key, never
+# the owner's): "seal=A,A2 feed=5 set=<set>", in this order (riddle/devtest.lua).
 #
 # Copies the whole plugin including riddle/. Syntax is checked locally before the copy
 # and with the device's own LuaJIT after it; a failure stops before the restart.

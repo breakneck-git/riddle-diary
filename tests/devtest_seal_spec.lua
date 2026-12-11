@@ -27,7 +27,15 @@ stub("logger", {
   err = function(...) log[#log + 1] = "ERROR " .. table.concat({ ... }, " ") end,
 })
 stub("ui/time", { monotonic = function() return clock end, to_ms = function(x) return x end })
-stub("libs/libkoreader-lfs", {})
+stub("libs/libkoreader-lfs", {
+  dir = function(path)
+    local list = {}
+    for name in io.popen('ls "' .. path .. '" 2>/dev/null'):lines() do list[#list + 1] = name end
+    local i = 0
+    return function() i = i + 1; return list[i] end
+  end,
+  attributes = function() return nil end,
+})
 
 local devtest = require("riddle.devtest")
 
@@ -44,10 +52,12 @@ end
 
 local function fig(name) return devtest.sealFigure(name) end
 
--- key_path — путь образца у контроллера двойника; по умолчанию тестовый, как у контроллера, собранного при testmode
-local function newDiary(dir, key_path)
+-- key_path — путь образца у контроллера двойника; по умолчанию тестовый, как у контроллера, собранного при testmode.
+-- ctl — настоящий контроллер вместо двойника: страница идёт в его key_page, как у виджета
+local function newDiary(dir, key_path, ctl)
   clock, log, jobs = 0, {}, {}
-  local Diary = { canvas = {}, status_opened = 0, fed = 0, controller = { key_path = key_path or app.TEST_KEY_PATH } }
+  local Diary = { canvas = {}, status_opened = 0, fed = 0,
+                  controller = ctl or { key_path = key_path or app.TEST_KEY_PATH } }
   function Diary:schedule(delay, fn)
     jobs[#jobs + 1] = { at = clock + delay * 1000, fn = fn }
     return jobs[#jobs]
@@ -76,6 +86,11 @@ local function newDiary(dir, key_path)
   local function pageDone()
     local pg = page
     page = {}
+    if ctl then
+      local phrase = ctl:key_page(pg)
+      if phrase then Diary:schedule(1, function() Diary:revealAnswer(phrase, 0, ctl.seal_open, "key") end) end
+      return
+    end
     if triangle.detect(pg) then
       Diary:schedule(1, function() Diary.status = {} Diary.status_opened = Diary.status_opened + 1 end)
     elseif glyph.match(pg, { sample }) then
@@ -110,10 +125,10 @@ local function tmpdir()
   return dir
 end
 
-local function start(content, key_path)
+local function start(content, key_path, ctl)
   local dir = tmpdir()
   local f = io.open(dir .. "/testmode", "w"); f:write(content); f:close()
-  return newDiary(dir, key_path), dir
+  return newDiary(dir, key_path, ctl), dir
 end
 
 local T = {}
@@ -307,6 +322,172 @@ function T.test_sleep_aborts_the_run()
   Diary:run(30 * 60 * 1000)
   t.eq(#lines("riddle: devtest seal aborted (sleep)"), 1, table.concat(log, "\n"))
   t.eq(#lines("riddle: devtest seal done"), 0)
+end
+
+-- seal= и feed= в одной строке: знак открывает печать, записи набора идут при открытой печати. Контроллер настоящий
+-- (key_page, печать, on_page), файлы образца ключа — таблица: видно, к каким путям он обращался --------------------
+
+local KNOWN = "МЕТКА-ЗНАНИЕ из Notion"
+
+-- o: keys — файлы образцов { [путь] = текст }, rules — правила печати, answer_s — сколько идёт ответ модели
+local function sealFeed(line, o)
+  o = o or {}
+  local env = { keys = o.keys or {}, paths = {}, asked = {}, sent = {} }
+  local function wall() return 1000 + clock / 1000 end
+  env.ctl = require("riddle.controller").new{
+    cfg = { whose = "Том Реддл из «Методов рационального мышления»", seal = o.rules or stand.key() },
+    key_path = app.test_key_path(line),
+    load_key = function(path)
+      env.paths[path] = true
+      if not env.keys[path] then return nil, "absent" end
+      return seal.decode(env.keys[path])
+    end,
+    write_key = function(path, text) env.paths[path] = true; env.keys[path] = text; return true end,
+    memory = require("riddle.memory").open(os.tmpname()),
+    knowledge_text = function() return KNOWN end,
+    llm_call = function(messages)
+      env.asked[#env.asked + 1] = require("dkjson").encode(messages):find("МЕТКА-ЗНАНИЕ", 1, true) ~= nil
+      clock = clock + (o.answer_s or 2) * 1000
+      return { read = "запись", reply = "ответ", needs_data = false }
+    end,
+    read_file = function(path)
+      local f = assert(io.open(path, "rb"))
+      local s = f:read("*a")
+      f:close()
+      env.sent[#env.sent + 1] = s
+      return s
+    end,
+    b64 = function(s) return s end,
+    remove = function() end,
+    now = wall,
+    lore_path = "/nonexistent/lore.md",
+    file_mtime = function() return nil end,
+    random = function() return 1 end,
+    log = function(msg) log[#log + 1] = msg end,
+  }
+  local Diary, dir = start(line, nil, env.ctl)
+  os.execute('mkdir -p "' .. dir .. '/devsamples/notion" "' .. dir .. '/samples"')
+  for i = 1, 5 do
+    local f = io.open(string.format("%s/devsamples/notion/%02d.png", dir, i), "wb"); f:write("N" .. i); f:close()
+  end
+  env.Diary = Diary
+  Diary:maybeStartTest()
+  Diary:run(60 * 60 * 1000)
+  env.all = table.concat(log, "\n")
+  return env
+end
+
+local LINE = "seal=A,A2 feed=5 set=notion"
+
+-- образец уже записан прошлым прогоном — знаком name
+local function saved(name)
+  return { [app.TEST_KEY_PATH] = seal.encode({ fig(name), fig(name) }) }
+end
+
+local function all_known(env, n)
+  t.eq(#env.asked, n, env.all)
+  for i, known in ipairs(env.asked) do t.eq(known, true, "запись " .. i .. " ушла модели со знанием") end
+end
+
+function T.test_seal_and_feed_open_the_seal_then_feed_the_set()
+  local env = sealFeed(LINE)
+  all_known(env, 5)
+  t.eq(table.concat(env.sent, ","), "N1,N2,N3,N4,N5", "образцы набора по порядку")
+  t.eq(#lines("riddle: seal opened by key") + #lines("riddle: seal key saved"), 2, env.all)
+  t.eq(#lines("ms, seal open,"), 5, env.all)
+  t.eq(#lines("riddle: needs_data="), 0, "строка закрытой печати не пишется")
+  t.eq(#lines("riddle: FEED done 5 requests"), 1, env.all)
+  t.eq(#lines("ERROR"), 0, env.all)
+end
+
+-- второй прогон: образец с прошлого раза есть, первый же знак открывает. Второй закрыл бы её обратно — не рисуется
+function T.test_seal_and_feed_again_with_the_saved_key()
+  local env = sealFeed(LINE, { keys = saved("A") })
+  all_known(env, 5)
+  t.eq(#lines("riddle: devtest seal page "), 1, env.all)
+end
+
+function T.test_seal_and_feed_close_the_seal_in_the_end()
+  local env = sealFeed(LINE) -- правила on_sleep нет: сон в конце подачи печать не закрыл бы
+  t.eq(env.ctl.seal_open, false, env.all)
+  t.eq(#lines("riddle: seal closed by key"), 1, env.all)
+end
+
+function T.test_seal_and_feed_leave_the_owners_key_alone()
+  local env = sealFeed(LINE, { keys = { [seal.KEY_PATH] = "ключ владельца" } })
+  all_known(env, 5)
+  t.eq(env.paths[seal.KEY_PATH], nil, "не прочитан и не записан")
+  t.eq(env.keys[seal.KEY_PATH], "ключ владельца")
+  t.ok(env.keys[app.TEST_KEY_PATH], "образец лёг в тестовый путь")
+end
+
+-- testmode записан после запуска: контроллер на ключе владельца — ни знака, ни записей
+function T.test_seal_and_feed_on_the_owners_key_do_nothing()
+  local got = {}
+  local ctl = { key_path = seal.KEY_PATH, on_sleep = function() end, on_page = function(_, p) got[#got + 1] = p end }
+  local dir = tmpdir()
+  os.execute('mkdir -p "' .. dir .. '/devsamples/notion" "' .. dir .. '/samples"')
+  for _, p in ipairs({ "/testmode", "/devsamples/notion/1.png" }) do
+    local f = io.open(dir .. p, "w"); f:write(LINE); f:close()
+  end
+  local Diary = newDiary(dir, nil, ctl)
+  Diary:maybeStartTest()
+  Diary:run(30 * 60 * 1000)
+  t.eq(Diary.fed, 0)
+  t.eq(#got, 0)
+  t.eq(#lines("ERROR riddle: devtest seal: контроллер на ключе владельца"), 1, table.concat(log, "\n"))
+end
+
+-- самое короткое правило простоя (1 минута) и самый долгий ответ синхронного пути (app.BUDGET_S): отсчёт идёт от
+-- каждой отвеченной записи, пяти записей с обычной паузой хватает
+function T.test_seal_stays_open_for_five_slow_answers_under_the_shortest_rule()
+  local env = sealFeed(LINE, { rules = stand.rules({ key = true, minutes = 1 }), answer_s = app.BUDGET_S })
+  all_known(env, 5)
+  t.eq(#lines("riddle: FEED done 5 requests"), 1, env.all)
+end
+
+-- печать закрылась посреди подачи: остаток не подаётся и печать не продлевается
+function T.test_feed_stops_when_the_seal_closes()
+  local env = sealFeed(LINE .. " gap=90", { rules = stand.rules({ key = true, minutes = 1 }) })
+  all_known(env, 1)
+  t.eq(#lines("ERROR riddle: FEED stopped at 2/5: seal closed"), 1, env.all)
+  t.eq(#lines("riddle: FEED done"), 0, env.all)
+end
+
+-- печать не открылась (в тестовом пути — образец другого знака): записи не подаются, в логе — что делать
+function T.test_seal_that_did_not_open_feeds_nothing()
+  local env = sealFeed(LINE, { keys = saved("B") })
+  t.eq(#env.asked, 0)
+  t.eq(env.ctl.seal_open, false)
+  t.eq(#lines("ERROR riddle: devtest seal+feed: seal did not open"), 1, env.all)
+  t.ok(env.all:find(app.TEST_KEY_PATH, 1, true), "назван файл образца")
+end
+
+-- печати нет в конфиге: данные открыты, знак был бы сообщением модели — не рисуется
+function T.test_seal_and_feed_without_a_seal_just_feed()
+  local env = sealFeed(LINE, { rules = stand.none() })
+  t.eq(env.Diary.fed, 0)
+  all_known(env, 5)
+end
+
+-- кривая строка: отказ в лог до первого штриха
+function T.test_bad_seal_and_feed_lines_draw_and_feed_nothing()
+  for line, why in pairs({
+    ["seal=A,A2 feed=5"] = "set=",
+    ["seal=A,A2 feed=5 set=../x"] = "set=",
+    ["seal=A,A2 feed=5 set=nope"] = "nope",
+    ["seal=A,A2 feed= set=notion"] = "feed=",
+    ["seal= feed=5 set=notion"] = "seal=",
+    ["feed=5 set=notion seal=A,A2"] = "before",
+    ["seal=A,oops feed=5 set=notion"] = "oops",
+  }) do
+    local env = sealFeed(line)
+    t.eq(env.Diary.fed, 0, line .. ": ни одного события пера")
+    t.eq(#env.asked, 0, line .. ": ни одной записи")
+    local err = lines("ERROR riddle: devtest seal")
+    t.eq(#err, 1, line .. "\n" .. env.all)
+    t.ok(err[1]:find(why, 1, true), line .. ": " .. err[1])
+  end
 end
 
 t.run(T)
