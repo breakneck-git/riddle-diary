@@ -107,7 +107,7 @@
 | `pages` | — (псевдоколлекция, db.py:139-161) | title | Ideas, Packing list |
 
 У `shopping` и `tasks` `database_parent = {"type": "page_id", "page_id": …}`, у `projects` — `workspace`.
-Тела (только `trove_bodies.db` и `pages.json`): Milk — `two litres`, Ideas — `- paint the door\n- buy a lamp`.
+Тела (только `trove_bodies.db` и `pages.json`): Milk — `two litres\n`, Ideas — `- paint the door\n\n- buy a lamp\n` (как отдаёт `body.render` форка: пустая строка между блоками, `\n` в конце; тело идёт в сводку как есть).
 
 - [ ] **Step 1: Падающий тест**
 
@@ -130,7 +130,7 @@ def test_bodies_are_in_the_second_file_alone(tmp_path: Path) -> None:
     build(tmp_path)
     conn = db.open_reader(tmp_path / "trove_bodies.db")
     assert {r["markdown"] for r in conn.execute("SELECT markdown FROM bodies")} == {
-        "two litres", "- paint the door\n- buy a lamp"}
+        "two litres\n", "- paint the door\n\n- buy a lamp\n"}
 ```
 
 Второй тест: для каждой строки `pages` собрать `{имя: props[schema[имя]["id"]]}` и сравнить с `properties` из JSON.
@@ -211,7 +211,7 @@ end
 
 function T.test_body_is_markdown_as_is()
   local one = by_title(docs.list(snap(FIX .. "trove_bodies.db")), "Ideas")
-  t.eq(one.text, "Ideas\n\n- paint the door\n- buy a lamp")
+  t.eq(one.text, "Ideas\n\n- paint the door\n\n- buy a lamp\n")
 end
 
 function T.test_gone_page_is_no_document()
