@@ -243,6 +243,14 @@ function T.test_local_time_gets_device_offset()
   t.eq(c.properties["Срок"].start, "2026-12-12T18:30+04:00", "и у новой строки")
 end
 
+-- и конец диапазона: без пояса у него — тот же пояс устройства, что у начала
+function T.test_range_end_gets_device_offset()
+  local p, r = check_update({ ["Срок"] = { start = "2026-12-12T10:00", ["end"] = "2026-12-12 11:30" } }, OFFSET)
+  t.ok(p, "отказ " .. tostring(r and r.code))
+  t.eq(p.properties["Срок"].start, "2026-12-12T10:00+04:00")
+  t.eq(p.properties["Срок"]["end"], "2026-12-12T11:30+04:00")
+end
+
 -- dkjson пишет число через tostring (%.14g): длиннее ушло бы в Notion другим числом
 function T.test_number_that_json_would_spoil()
   for _, v in ipairs({ 123456789012345, "123456789012345", 0.123456789012345 }) do
