@@ -418,6 +418,16 @@ function T.test_seal_and_feed_close_the_seal_in_the_end()
   t.eq(#lines("riddle: seal closed by key"), 1, env.all)
 end
 
+-- правило on_sleep: печать закрыл уже сон в конце подачи — знак после него открыл бы её снова
+function T.test_seal_closed_by_the_last_sleep_is_not_opened_again_by_the_sign()
+  local env = sealFeed(LINE, { keys = saved("A"), rules = stand.rules({ key = true, on_sleep = true }) })
+  all_known(env, 5)
+  t.eq(env.ctl.seal_open, false, env.all)
+  t.eq(#lines("riddle: seal opened by key"), 1, env.all)
+  t.eq(#lines("riddle: seal closed by sleep"), 1, env.all)
+  t.eq(#lines("riddle: seal closed by key"), 0, env.all)
+end
+
 function T.test_seal_and_feed_leave_the_owners_key_alone()
   local env = sealFeed(LINE, { keys = { [seal.KEY_PATH] = "ключ владельца" } })
   all_known(env, 5)
