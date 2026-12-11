@@ -407,6 +407,18 @@ function T.test_unknown_is_an_object_without_a_known_action_whatever_the_form()
   end
 end
 
+-- {"do":null}: dkjson отдаёт null как nil — объект приходит пустым, как {}, и он мусор, а не чужое действие
+function T.test_do_null_is_an_empty_object()
+  for _, text in ipairs({ '{"do":null}', '[{"do":null}]', '[{"do":null},{"do":"append","page":"Идеи","text":"x"}]' }) do
+    local raw = json.decode(text)
+    local l, extra, unknown = intent.list(raw)
+    t.eq(unknown, 0, text)
+    t.eq(extra, 0, text)
+    t.eq(#l, text:find("append", 1, true) and 1 or 0, text)
+  end
+  t.eq(next((json.decode('{"do":null}'))), nil, "ключа do после разбора нет")
+end
+
 function T.test_more_than_ten()
   local twelve = {}
   for i = 1, 12 do twelve[i] = { ["do"] = "create", base = "Покупки", props = { ["Название"] = "Дело " .. i } } end
