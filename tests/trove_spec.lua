@@ -232,6 +232,28 @@ function T.test_trashed_database_is_not_read()
   t.eq(by_title(docs.list(s), "Milk"), nil)
 end
 
+-- Notion ответил базе 403/404 (закрыта от интеграции или удалена): форк строки не трогает, только ставит
+-- sync_state.attempt_http, и сам такую коллекцию не отдаёт (src/trove/catalog.py). Другой отказ или его нет — база есть
+function T.test_database_refused_by_notion_is_not_read()
+  for _, c in ipairs({ { "403", false }, { "404", false }, { "NULL", true }, { "500", true } }) do
+    local s = snap(changed(FIX .. "trove.db",
+      "UPDATE sync_state SET attempt_http = " .. c[1] .. " WHERE collection = 'shopping'"))
+    local list = docs.list(s)
+    t.eq(by_title(list, "Milk") ~= nil, c[2], c[1] .. ": документы")
+    t.eq(#list, c[2] and 11 or 7, c[1] .. ": остальные документы на месте")
+    t.eq(#s.sources, c[2] and 3 or 2, c[1] .. ": sources")
+    t.eq(s.rows[SHOPPING] ~= nil, c[2], c[1] .. ": rows")
+    t.eq(s.slugs[SHOPPING] ~= nil, c[2], c[1] .. ": slugs")
+    t.eq(s.titles[MILK] ~= nil, c[2], c[1] .. ": titles")
+  end
+end
+
+-- коллекция, о которой sync_state ещё ничего не знает, читается
+function T.test_database_without_sync_state_is_read()
+  local s = snap(changed(FIX .. "trove.db", "UPDATE sync_state SET collection = 'x' WHERE collection = 'shopping'"))
+  t.ok(by_title(docs.list(s), "Milk"))
+end
+
 function T.test_snapshot_shape()
   local s = snap(FIX .. "trove_bodies.db")
   t.eq(#s.sources, 3, "страницы вне баз — не источник")
@@ -297,6 +319,31 @@ function T.test_not_a_trove_database_is_error()
     local R, err = trove.open(changed(FIX .. "trove.db", sql))
     t.eq(R, nil, sql)
     t.ok(type(err) == "string" and not err:find("\n", 1, true), tostring(err))
+  end
+end
+
+-- занятую базу ждём 300 мс: чтение — на потоке интерфейса, дольше нельзя
+function T.test_open_sets_busy_timeout()
+  local R = assert(trove.open(FIX .. "trove.db"))
+  local ms = tonumber(R.conn:rowexec("PRAGMA busy_timeout"))
+  R:close()
+  t.eq(ms, 300)
+end
+
+-- отказ open (версия схемы, сбой запроса) закрывает соединение: читатель его не получает и закрыть не может
+function T.test_refused_open_closes_connection()
+  for _, path in ipairs({ copy_with_schema(FIX .. "trove.db", 12, 12),
+      changed(FIX .. "trove.db", "ALTER TABLE sync_meta RENAME TO other") }) do
+    local real_open, conns = sqlite.open, {}
+    sqlite.open = function(...)
+      conns[#conns + 1] = real_open(...)
+      return conns[#conns]
+    end
+    local ok, R = pcall(trove.open, path)
+    sqlite.open = real_open
+    t.ok(ok and R == nil, "сценарий: отказ")
+    t.eq(#conns, 1)
+    t.ok(conns[1]._closed, "соединение закрыто")
   end
 end
 

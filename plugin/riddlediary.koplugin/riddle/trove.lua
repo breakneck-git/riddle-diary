@@ -12,6 +12,9 @@ trove.MIN_READ = 9
 trove.SCHEMA = 11
 -- сколько ждать базу, занятую демоном: чтение идёт на потоке интерфейса
 trove.BUSY_MS = 300
+-- ответы Notion самой базе (sync_state.attempt_http), после которых её нет: закрыта от интеграции или удалена. Строки
+-- форк при этом оставляет живыми, а коллекцию не отдаёт (src/trove/notion.py, GONE_STATUSES; catalog.py)
+trove.GONE = { 403, 404 }
 
 -- псевдоколлекция страниц вне баз (src/trove/db.py, PAGES)
 local PAGES = "pages"
@@ -87,8 +90,9 @@ local function read_snapshot(conn)
   local snap = { sources = {}, rows = {}, loose = {}, titles = {}, bodies = {}, slugs = {}, versions = {},
     body_versions = {} }
   local names, pages_of = {}, {} -- по id источника: имена свойств; список, куда идут его страницы
-  each(conn, "SELECT id, collection, schema_json FROM data_sources WHERE schema_json IS NOT NULL ORDER BY id",
-    function(row)
+  each(conn, "SELECT id, collection, schema_json FROM data_sources WHERE schema_json IS NOT NULL AND collection " ..
+    "NOT IN (SELECT collection FROM sync_state WHERE attempt_http IN (" .. table.concat(trove.GONE, ", ") .. ")) " ..
+    "ORDER BY id", function(row)
       local id, slug, source = row[1], row[2], decode(row[3], "data_sources.schema_json")
       if source.in_trash or source.archived then return end
       names[id] = {}
@@ -122,7 +126,8 @@ end
 -- вся база одной читающей транзакцией: запись демона между запросами в снимок не попадёт. ->
 -- { sources = { источник формы API … }, rows = { [id источника] = { page … } }, loose = { page … } (вне баз),
 --   slugs = { [id источника] = имя коллекции Trove }, titles, bodies (markdown), versions, body_versions — по id
---   страницы }. Удалённой базы и её строк нет; страница из корзины — в rows/loose с in_trash = true, в titles её нет.
+--   страницы }. Базы в корзине или с ответом trove.GONE нет нигде, кроме bodies и body_versions (они — по всем
+--   страницам); страница из корзины — в rows/loose с in_trash = true, в titles её нет.
 -- Сбой чтения — error одной строкой
 function R:snapshot()
   self.conn:exec("BEGIN")
