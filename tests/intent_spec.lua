@@ -229,9 +229,9 @@ end
 -- время без пояса Notion и демон считают UTC (write_values.py, _instant): дописывается пояс устройства; он неизвестен —
 -- отказ, а не молчаливый сдвиг на несколько часов
 function T.test_local_time_gets_device_offset()
-  local p = check_update({ ["Срок"] = { start = "2026-12-12T10:00", ["end"] = "2026-12-12T11:00Z" } }, "-03:30")
+  local p = check_update({ ["Срок"] = { start = "2026-12-12T10:00", ["end"] = "2026-12-12T14:00Z" } }, "-03:30")
   t.eq(p.properties["Срок"].start, "2026-12-12T10:00-03:30")
-  t.eq(p.properties["Срок"]["end"], "2026-12-12T11:00Z", "свой пояс не тронут")
+  t.eq(p.properties["Срок"]["end"], "2026-12-12T14:00Z", "свой пояс не тронут")
   for _, offset in ipairs({ false, "", "04:00", "+4", "Europe/Paris", "+25:00" }) do
     local n, r = check_update({ ["Статус"] = "куплено", ["Срок"] = "2026-12-12 18:30" }, offset or nil)
     t.eq(refused(n, r, "bad_value", "смещение " .. tostring(offset)).arg, "Срок")
@@ -241,6 +241,41 @@ function T.test_local_time_gets_device_offset()
   local c = intent.check({ op = "create", base = "Покупки", props = { ["Название"] = "x", ["Срок"] = "2026-12-12 18:30" } },
     BASES, {}, OFFSET)
   t.eq(c.properties["Срок"].start, "2026-12-12T18:30+04:00", "и у новой строки")
+end
+
+-- и конец диапазона: без пояса у него — тот же пояс устройства, что у начала
+function T.test_range_end_gets_device_offset()
+  local p, r = check_update({ ["Срок"] = { start = "2026-12-12T10:00", ["end"] = "2026-12-12 11:30" } }, OFFSET)
+  t.ok(p, "отказ " .. tostring(r and r.code))
+  t.eq(p.properties["Срок"].start, "2026-12-12T10:00+04:00")
+  t.eq(p.properties["Срок"]["end"], "2026-12-12T11:30+04:00")
+end
+
+-- время сравнивается мигами, а не строками: у концов бывают разные пояса, свой и пояс устройства (+04:00)
+function T.test_timed_range_must_not_end_before_it_starts()
+  for _, c in ipairs({
+    { "2026-12-12T10:00", "2026-12-12T09:00" },
+    { "2026-12-12T10:00:05", "2026-12-12T10:00:04" },
+    { "2026-12-12T10:00", "2026-12-11T23:00" },
+    { "2026-12-12T10:00+03:00", "2026-12-12T11:00+05:00" }, -- 07:00Z и 06:00Z: строкой конец позже
+    { "2026-12-12T10:00", "2026-12-12T09:30+04:00" }, -- пояс устройства против того же своего
+    { "2026-12-12T07:00Z", "2026-12-12T10:00" }, -- 07:00Z и 06:00Z
+    { "2026-12-12T23:30-03:30", "2026-12-13T02:59Z" }, -- 03:00Z и 02:59Z следующего дня
+  }) do
+    local p, r = check_update({ ["Срок"] = { start = c[1], ["end"] = c[2] } }, OFFSET)
+    t.eq(refused(p, r, "bad_value", c[1] .. " – " .. c[2]).arg, "Срок")
+  end
+  for _, c in ipairs({
+    { "2026-12-12T10:00", "2026-12-12T10:00" }, -- равные миги: пустой диапазон — не ошибка, как у дат без времени
+    { "2026-12-12T10:00", "2026-12-12T06:00Z" }, -- тот же миг в другом поясе: строкой конец раньше
+    { "2026-12-12T10:00+05:00", "2026-12-12T09:00+03:00" }, -- 05:00Z и 06:00Z: строкой конец раньше
+    { "2026-12-12T10:00", "2026-12-12T10:00:01" }, -- секунды только у одного конца
+    { "2026-12-31T23:30-03:30", "2027-01-01T03:00Z" }, -- тот же миг через границу года
+    { "2026-12-12", "2026-12-12" },
+  }) do
+    local p, r = check_update({ ["Срок"] = { start = c[1], ["end"] = c[2] } }, OFFSET)
+    t.ok(p, c[1] .. " – " .. c[2] .. ": отказ " .. tostring(r and r.code))
+  end
 end
 
 -- dkjson пишет число через tostring (%.14g): длиннее ушло бы в Notion другим числом
@@ -254,6 +289,27 @@ function T.test_number_that_json_would_spoil()
   t.eq(sent("Заметка", 123456789012345), '"123456789012345"', "в текст влезает")
   local p, r = check_update({ ["Заметка"] = 1234567890123456 })
   refused(p, r, "bad_value", "в тексте — тоже не порча")
+end
+
+-- от 16 цифр %.15g пишет число с порядком (1.23456789012345e+15): значение то же, но в тексте стояло бы не оно
+function T.test_number_in_text_is_written_as_given_or_refused()
+  for _, c in ipairs({ { 5, "5" }, { 1984, "1984" }, { 19.99, "19.99" }, { -7, "-7" }, { 0, "0" }, { 0.001, "0.001" },
+    { 123456789012340, "123456789012340" }, { 999999999999999, "999999999999999" },
+    { -999999999999999, "-999999999999999" } }) do
+    for _, name in ipairs({ "Название", "Заметка" }) do t.eq(sent(name, c[1]), '"' .. c[2] .. '"', name) end
+  end
+  for _, v in ipairs({ 1000000000000000, 1234567890123450, -1234567890123450, 1234567890123456, 12345678901234500,
+    1e20, 0.00001 }) do
+    for _, name in ipairs({ "Название", "Заметка", "Магазин" }) do
+      local p, r = check_update({ [name] = v })
+      t.eq(refused(p, r, "bad_value", name .. " " .. string.format("%.17g", v)).arg, name)
+    end
+  end
+  t.eq(sent("Заметка", "1234567890123450"), '"1234567890123450"', "строкой — как написано")
+  -- число в поле-числе с порядком остаётся числом
+  local got, shown = sent("Сколько", 1e15)
+  t.eq(json.decode(got), 1e15)
+  t.eq(shown, "1e+15")
 end
 
 function T.test_bad_values()
@@ -331,6 +387,24 @@ function T.test_unknown_actions_are_counted()
   t.eq(unknown, 3, "чужое, не строка, без действия; пустой объект — мимо")
   l, extra, unknown = intent.list({ ["do"] = "delete", page = "Молоко" })
   t.eq(#l .. "/" .. extra .. "/" .. unknown, "0/0/1", "один объект вместо списка")
+end
+
+-- одно правило, в каком бы виде ни пришло: непустой объект без известного do — чужое действие, массив в списке — мусор
+function T.test_unknown_is_an_object_without_a_known_action_whatever_the_form()
+  for text, want in pairs({
+    ['{"op":"delete"}'] = "0/1", ['[{"op":"delete"}]'] = "0/1",
+    ['{"do":"delete"}'] = "0/1", ['[{"do":"delete"}]'] = "0/1",
+    ['{"actions":[{"do":"append"}]}'] = "0/1",
+    ['{"1":"x"}'] = "0/1", ['[{"1":"x"}]'] = "0/1",
+    ['{"do":"append"}'] = "1/0", ['[{"do":"append"}]'] = "1/0",
+    ['[["x"]]'] = "0/0", ['[[{"do":"append"}]]'] = "0/0", ['[[null,"x"]]'] = "0/0", ['["x"]'] = "0/0",
+    ['[[]]'] = "0/0", ['[{}]'] = "0/0", ['{}'] = "0/0", ['[]'] = "0/0",
+    ['[["x"],{"op":"delete"},{"do":"append"}]'] = "1/1",
+  }) do
+    local l, extra, unknown = intent.list(json.decode(text))
+    t.eq(#l .. "/" .. unknown, want, text)
+    t.eq(extra, 0, text)
+  end
 end
 
 function T.test_more_than_ten()
