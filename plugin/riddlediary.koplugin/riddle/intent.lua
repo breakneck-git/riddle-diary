@@ -153,6 +153,19 @@ local function moment(v, offset)
   return v:sub(1, 10) .. "T" .. rest:sub(2) .. added, true
 end
 
+-- миг времени с поясом (moment) -> секунды UTC; iso_epoch ждёт секунды — без них ":00". sync — модуль синхронизации с
+-- базой знаний: грузится с первым диапазоном времени, а не с дневником
+local function instant(v)
+  return require("riddle.sync").iso_epoch((v:gsub("^(.-T%d%d:%d%d)([Z+-])", "%1:00%2")))
+end
+
+-- конец раньше начала (moment обоих; timed — со временем). Даты сверяются строками, время — мигами: пояса у концов
+-- бывают разные, строки тогда не сравнить
+local function ends_early(start, stop, timed)
+  if timed then return instant(stop) < instant(start) end
+  return stop < start
+end
+
 local function read_date(v, _, offset)
   if type(v) == "string" then
     if str.trim(v) == "" then return json.null, "" end
@@ -168,8 +181,7 @@ local function read_date(v, _, offset)
   local out = { start = start }
   if v["end"] ~= nil and v["end"] ~= "" then
     local stop, stop_timed = moment(v["end"], offset)
-    -- порядок сверяется у дат без времени: у времени с разными поясами строки не сравнить
-    if not stop or stop_timed ~= timed or (not timed and stop < start) then return nil, nil, "bad_value" end
+    if not stop or stop_timed ~= timed or ends_early(start, stop, timed) then return nil, nil, "bad_value" end
     out["end"] = stop
   end
   return out, notion_text.date(out)
