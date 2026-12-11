@@ -1402,4 +1402,43 @@ function T.test_proxy_overload_is_per_request()
   t.eq(llm.call(list, IMG_MSGS, opts).reply, "Ответ Gemini.")
 end
 
+-- намерения записи (prompt.WRITE_FORMAT): сырой список как есть — разбирает и проверяет riddle.intent
+local function ten_creates()
+  local goods = { "Молоко", "Хлеб ржаной", "Яйца", "Сыр", "Масло сливочное", "Гречка", "Кофе в зёрнах", "Яблоки",
+    "Мыло", "Лампочки" }
+  local list = {}
+  for i, name in ipairs(goods) do
+    list[i] = { ["do"] = "create", base = "Покупки", props = { ["Название"] = name, ["Статус"] = "не куплено" } }
+  end
+  return list
+end
+
+function T.test_write_list_parsed()
+  local body = resp(json.encode({ read = "a", reply = "b", write = ten_creates() }))
+  local w = llm.parse(200, body, true).write
+  t.eq(#w, 10)
+  t.eq(w[1]["do"], "create")
+  t.eq(w[10].props["Название"], "Лампочки")
+  t.eq(#llm.parse(200, resp('{"read":"a","reply":"b","write":[]}'), true).write, 0, "не просят")
+  t.eq(llm.parse(200, ok_json("a", "b"), true).write, nil, "нет поля")
+  t.eq(llm.parse(200, resp('{"read":"a","reply":"b","write":"нет"}'), true).write, nil, "не список")
+end
+
+-- Review Focus 5: потолок ответа по умолчанию (200) обрывает список из десяти строк, prompt.WRITE_MAX_TOKENS — нет.
+-- Токен — не меньше двух знаков: запас против кириллицы
+function T.test_ten_creates_fit_the_cap()
+  local str = require("riddle.str")
+  local prompt = require("riddle.prompt")
+  local answer = json.encode({ read = "Добавь в покупки молоко, хлеб ржаной, яйца, сыр, масло сливочное, гречку, " ..
+    "кофе в зёрнах, яблоки, мыло и лампочки", reply = string.rep("ответ", 60), name = "", write = ten_creates() })
+  local tokens = str.utf8_len(answer) / 2
+  t.ok(tokens <= prompt.WRITE_MAX_TOKENS, "ответ " .. tokens .. " токенов, потолок " .. prompt.WRITE_MAX_TOKENS)
+  local function cap(max_tokens)
+    local _, _, body = llm.build(stub("groq", "https://g"), { { role = "user", content = "x" } }, max_tokens)
+    return json.decode(body).max_tokens
+  end
+  t.ok(tokens > cap(nil), "потолка по умолчанию не хватает: " .. cap(nil))
+  t.eq(cap(prompt.WRITE_MAX_TOKENS), prompt.WRITE_MAX_TOKENS, "потолок вызова доходит до запроса")
+end
+
 t.run(T)

@@ -180,6 +180,19 @@ function T.test_match_title_many_and_none()
   t.eq(c and c.id, "f", "пустое название не содержится во всём")
 end
 
+-- несколько подошло — третьим значением сами подошедшие: отказ записи называет их (riddle.intent)
+function T.test_match_title_many_names_found()
+  local cs = { coll("a", { title = "Чай" }), coll("b", { title = "ЧАЙ" }), coll("c", { title = "Чайник" }) }
+  local _, err, found = tasks.match_title(cs, "чай")
+  t.eq(err, "many")
+  t.eq(#found, 2, "равные, без похожих")
+  t.eq(found[1].id .. found[2].id, "ab")
+  _, _, found = tasks.match_title({ cs[3], coll("d", { title = "Чайная" }) }, "чай")
+  t.eq(#found, 2, "равных нет — похожие")
+  _, _, found = tasks.match_title(cs, "кофе")
+  t.eq(found, nil)
+end
+
 -- поиск подстроки — обычный текст, не шаблон Lua: «-», «(», «%», «.» в названии
 function T.test_match_title_plain_find_with_magic_chars()
   local cs = {

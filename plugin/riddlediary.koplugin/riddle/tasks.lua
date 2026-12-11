@@ -25,8 +25,8 @@ function tasks.fold(s)
   return str.one_line(s)
 end
 
--- -> collection | nil, "none" | "many": равенство fold; иначе единственная, чьё название содержит name или
--- входит в него (обычный текст, не шаблон)
+-- -> collection | nil, "none" | nil, "many", подошедшие: равенство fold; иначе единственная, чьё название содержит name
+-- или входит в него (обычный текст, не шаблон)
 function tasks.match_title(collections, name)
   local want = tasks.fold(name)
   if want == "" then return nil, "none" end
@@ -41,7 +41,8 @@ function tasks.match_title(collections, name)
   end
   local found = #equal > 0 and equal or near
   if #found == 1 then return found[1] end
-  return nil, #found == 0 and "none" or "many"
+  if #found == 0 then return nil, "none" end
+  return nil, "many", found
 end
 
 -- слова fold(s) множеством: слово — буквы и цифры (латиница, кириллица), всё прочее — разделитель

@@ -29,11 +29,13 @@ local function date(d)
   if type(d["end"]) == "string" and d["end"] ~= "" then return d.start .. " – " .. d["end"] end
   return d.start
 end
+nt.date = date
 
 local function bool(b)
   if type(b) ~= "boolean" then return "" end
   return b and "да" or "нет"
 end
+nt.bool = bool
 
 local function join(list)
   local out = {}

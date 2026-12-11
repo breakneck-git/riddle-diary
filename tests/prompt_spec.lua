@@ -1906,4 +1906,70 @@ function T.test_text_page_has_no_image()
   end
 end
 
+-- намерения записи (ctx.write) ----------------------------------------------------------------------------------
+local WRITE = { bases_text = "Покупки: Название (название), Срок (дата)\nДом: Имя (название)", today = "2026-12-11" }
+
+-- нет данных записи — промпт байт в байт прежний: снимок до этой правки (fixtures/methods_prompts)
+function T.test_prompt_without_write_is_unchanged()
+  local snap = require("fixtures.methods_prompts")
+  local C = require("fixtures.methods_ctx")
+  for _, write in ipairs({ false, {}, { bases_text = "", today = "2026-12-11" }, { bases_text = " \n" } }) do
+    local c = C.open_ctx()
+    c.write = write or nil
+    t.eq(prompt.open(B64, c)[1].content, snap.open_full, "все разделы")
+    t.eq(prompt.open(B64, { write = write or nil })[1].content, snap.open_empty, "пустой контекст")
+  end
+end
+
+-- с данными записи добавляются ровно три куска: раздел, правило и ключ; остальное — прежний текст
+function T.test_write_section_and_key()
+  local C = require("fixtures.methods_ctx")
+  local c = C.open_ctx()
+  c.map = { potter = true }
+  local before = prompt.open(B64, c)[1].content
+  c.write = WRITE
+  local s = prompt.open(B64, c)[1].content
+  local section = "\n\n" .. prompt.WRITE_HEAD .. "\n" .. WRITE.bases_text .. "\n" ..
+    string.format(prompt.WRITE_TODAY, "2026-12-11")
+  local rule, key = "\n\n" .. prompt.WRITE_FORMAT, ',"write":[]'
+  t.ok(has(s, section), "раздел со списком баз и сегодняшней датой")
+  t.ok(has(s, rule .. "\n\n"), "правило своим абзацем")
+  t.ok(has(s, ',"name":"","write":[],"map":""}'), "ключ в примере — после name")
+  local rest = s
+  for _, piece in ipairs({ section, rule, key .. ',"map"' }) do
+    rest = replace1(rest, piece, piece:sub(1, #key) == key and ',"map"' or "")
+  end
+  t.eq(rest, before, "больше ничего не изменилось")
+  local titles, head, sums, name, fmt, ex = s:find(prompt.TITLES_HEAD, 1, true), s:find(prompt.WRITE_HEAD, 1, true),
+    s:find("ПЕРЕСКАЗ-1", 1, true), s:find(prompt.NAME_FORMAT, 1, true), s:find(prompt.WRITE_FORMAT, 1, true),
+    s:find("Ответ — строго один JSON-объект", 1, true)
+  t.ok(titles < head and head < sums, "названия книг < раздел записи < пересказы")
+  t.ok(name < fmt and fmt < ex, "правило name < правило write < пример")
+  t.ok(has(prompt.WRITE_FORMAT, "не больше " .. require("riddle.intent").MAX .. "."), "предел — тот же, что у разбора")
+end
+
+-- урезание знания и лора под лимит Groq останавливается у раздела записи: иначе модель не знает, куда писать
+function T.test_fit_keeps_write_section_when_knowledge_is_cut()
+  local know = {}
+  for i = 1, 600 do know[i] = string.format("знание-%03d о мире пишущего, строка", i) end
+  for name, ctx in pairs({
+    text = { knowledge = table.concat(know, "\n"), lore = lore_lines(40), summaries = { "ПЕРЕСКАЗ-МАРКЕР" } },
+    -- ни знания, ни задач, ни названий: раздел записи идёт сразу за лором
+    lore_only = { lore = lore_lines(400), summaries = { "ПЕРЕСКАЗ-МАРКЕР" } },
+  }) do
+    ctx.write = WRITE
+    local m = prompt.open(B64, ctx)
+    local full = m[1].content
+    local a = assert(full:find("\n\n" .. prompt.WRITE_HEAD, 1, true))
+    local b = assert(full:find("\n\nЧто ты помнишь о прошлых разговорах", 1, true))
+    ctx.knowledge, ctx.lore = nil, nil
+    local limit = prompt.chars(prompt.open(B64, ctx)) + 200
+    local f, over = prompt.fit(m, limit)
+    t.eq(over, nil, name .. ": в лимите")
+    t.ok(not has(f[1].content, "знание-600"), name .. ": знание урезано")
+    t.ok(has(f[1].content, full:sub(a, b - 1)), name .. ": раздел записи цел")
+    t.ok(has(f[1].content, prompt.WRITE_FORMAT) and has(f[1].content, ',"write":[]'), name .. ": правило и ключ целы")
+  end
+end
+
 t.run(T)

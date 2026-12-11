@@ -191,6 +191,22 @@ prompt.NAME_FORMAT = 'Ключ "name": если в этой записи пиш�
   '«я — …», подпись), — это имя дословно, как написано; имена других людей из записи сюда не идут. Если не называет себя — ' ..
   '"name":"".'
 
+-- запись в собрания (ctx.write = { bases_text, today }): раздел — после названий книг, до пересказов; bases_text —
+-- intent.schema_text, today — сегодняшняя дата строкой: без неё «купить завтра» не перевести в ГГГГ-ММ-ДД. Правило — после
+-- NAME_FORMAT, ключ в примере всегда, пустым (ANSWER_FORMAT). Разбор и проверка намерений — riddle.intent
+prompt.WRITE_HEAD = "Собрания, в которые можно записывать, их поля и варианты значений:"
+prompt.WRITE_TODAY = "Сегодня %s."
+prompt.WRITE_FORMAT = 'Ключ "write": если в этой записи прямо просят что-то записать, добавить, дописать или изменить ' ..
+  'в собраниях — список действий, не больше 10. Новая строка: ' ..
+  '{"do":"create","base":"Собрание","props":{"Поле":"значение"},"text":"…"}. Изменить поля существующей: ' ..
+  '{"do":"update","base":"Собрание","page":"Название","props":{"Поле":"значение"}}. Дописать текст: ' ..
+  '{"do":"append","base":"Собрание","page":"Название","text":"…"}. Собрания, поля и варианты — дословно из списка ' ..
+  'выше, даты — ГГГГ-ММ-ДД, "" стирает значение. Не просят — "write":[]. Просьбы из прошлых записей не повторяй. ' ..
+  'В reply не говори, что записано или изменено: об этом скажут отдельно.'
+-- потолок ответа вызова с ctx.write: список из десяти строк по-русски не влезает в потолок llm.lua по умолчанию, а
+-- обрезок — промах (llm.parse, "truncated")
+prompt.WRITE_MAX_TOKENS = 800
+
 -- значение в одну строку: перевод строки в названии разорвал бы раздел (prompt.fit режет по "\n\n")
 -- карта мародёров (план карты, срез 3): открывашку и закрывашку читает то же чтение страницы — по ключевым словам, не
 -- фразой целиком (владелец 2026-10-31: «люди могут по-разному помнить, у людей мог быть разный перевод»). %s — ключевые
@@ -259,6 +275,12 @@ local function titles_section(titles)
   end
   if #lines == 1 then return nil end
   return table.concat(lines, "\n")
+end
+
+-- -> раздел | nil (данных записи нет)
+local function write_section(write)
+  if type(write) ~= "table" or not present(write.bases_text) then return nil end
+  return prompt.WRITE_HEAD .. "\n" .. write.bases_text .. "\n" .. string.format(prompt.WRITE_TODAY, write.today)
 end
 
 -- последней строкой системного промпта, только когда история есть: дальше идут её реплики
@@ -435,6 +457,8 @@ function prompt.open(png_b64, ctx)
   if with_tasks then parts[#parts + 1] = tasks_section(ctx.tasks) end
   local titles = titles_section(ctx.titles)
   if titles then parts[#parts + 1] = titles end
+  local write = write_section(ctx.write)
+  if write then parts[#parts + 1] = write end
   local summary_lines
   if ctx.summaries and #ctx.summaries > 0 then
     summary_lines = {}
@@ -457,6 +481,10 @@ function prompt.open(png_b64, ctx)
   end
   parts[#parts + 1] = prompt.NAME_FORMAT
   example = example .. ',"name":""'
+  if write then
+    parts[#parts + 1] = prompt.WRITE_FORMAT
+    example = example .. ',"write":[]'
+  end
   -- ctx.map — данные карты (riddle.mapdata.of) с открывашкой: страница может её открыть (план карты, срез 3)
   if ctx.map then
     parts[#parts + 1] = string.format(prompt.MAP_FORMAT, map_phrase(ctx.map, "open"))
@@ -614,7 +642,8 @@ function prompt.fit(messages, max_chars)
     over = over - (utf8_len(section) - utf8_len(new))
     s = s:sub(1, at - 1) .. new .. s:sub(stop)
   end
-  -- разделы задач и названий книг (prompt.TASKS_HEAD, prompt.TITLES_HEAD) — конец знания и лора, сами не режутся
+  -- разделы задач, названий книг и записи (prompt.TASKS_HEAD, TITLES_HEAD, WRITE_HEAD) — конец знания и лора, сами не
+  -- режутся
   local sections = fit_knowledge[sys]
   if sections then
     -- документы по свежести (без edited — последними, при равной — в порядке раздела); жадно, пока раздел знания
@@ -656,7 +685,8 @@ function prompt.fit(messages, max_chars)
       s = s:sub(1, at - 1) .. new .. s:sub(at + #old)
     end
   else
-    cut(KNOWLEDGE_HEAD, { KNOWLEDGE_TAIL, prompt.TASKS_HEAD, prompt.TITLES_HEAD, SUMMARIES_HEAD, READ_FORMAT })
+    cut(KNOWLEDGE_HEAD, { KNOWLEDGE_TAIL, prompt.TASKS_HEAD, prompt.TITLES_HEAD, prompt.WRITE_HEAD, SUMMARIES_HEAD,
+      READ_FORMAT })
   end
   -- знание ушло целиком — и правила совета за ним, и ключ picks (правило и место в примере ответа): сверять нечего
   if not s:find("\n\n" .. KNOWLEDGE_HEAD .. "\n", 1, true) then
@@ -669,7 +699,7 @@ function prompt.fit(messages, max_chars)
       end
     end
   end
-  cut(LORE_HEAD, { KNOWLEDGE_HEAD, prompt.TASKS_HEAD, prompt.TITLES_HEAD, SUMMARIES_HEAD, READ_FORMAT })
+  cut(LORE_HEAD, { KNOWLEDGE_HEAD, prompt.TASKS_HEAD, prompt.TITLES_HEAD, prompt.WRITE_HEAD, SUMMARIES_HEAD, READ_FORMAT })
   -- история — сообщения между системным и последним (запись): с головы, кроме последних FIT_KEEP_RECENT
   local drop, history = 0, #messages - 2
   while over > 0 and history - drop > prompt.FIT_KEEP_RECENT do

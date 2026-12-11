@@ -8,6 +8,8 @@ local PLUGIN = "plugin/riddlediary.koplugin"
 local TASKS_BLOCK = require("riddle.tasks").block({ { id = "a", title = "x", due = "2026-10-30", project = "y" } })
 -- названия книг пишущего (раздел и правило tasks_source) — тоже правила промпта
 local TITLES = { "x" }
+-- раздел и правило записи в собрания (ctx.write) — тоже
+local WRITE = { bases_text = "x: x (число)", today = "2026-12-11" }
 -- сгенерированная персона (спека «чей это дневник»): её общие правила формы — те же гарды о пишущем
 local GEN_VIEW = { id = 7, head = "дневник x.", body = "x.", lang = "en", lang_name = "английский", gender = "f",
   kind = "дневник", title = "x" }
@@ -235,7 +237,7 @@ function T.test_prompts_diary_speaks_masculine()
     open_knowledge = dump(prompt.open("B64", { knowledge = "x" })),
     open_sections = dump(prompt.open("B64", { knowledge = { { title = "x", total = 1, docs = { { text = "x" } } },
       { total = 1, docs = { { text = "x" } } } } })),
-    open_tasks = dump(prompt.open("B64", { tasks = TASKS_BLOCK, titles = TITLES })),
+    open_tasks = dump(prompt.open("B64", { tasks = TASKS_BLOCK, titles = TITLES, write = WRITE })),
     summarize = dump(prompt.summarize({ { role = "owner", text = "x" } })),
     roll = dump(prompt.roll(nil, { { role = "owner", text = "x" } })) }
   for name, s in pairs(all) do
@@ -301,7 +303,7 @@ function T.test_prompts_do_not_gender_writer_in_past()
   local recent = { { role = "owner", text = "x" }, { role = "diary", text = "y" } }
   local all = { closed = prompt.open("B64", { seal = "closed" })[1].content,
     open = prompt.open("B64", { recent = recent, knowledge = "x", summaries = { "x" }, lore = "x",
-      tasks = TASKS_BLOCK, titles = TITLES })[1].content,
+      tasks = TASKS_BLOCK, titles = TITLES, write = WRITE })[1].content,
     open_closed = prompt.open("B64", { seal = "closed", recent = recent })[1].content,
     open_gen = prompt.open("B64", { persona = GEN_VIEW, recent = recent })[1].content,
     setup = prompt.setup("B64", "x")[1].content,
@@ -382,7 +384,7 @@ function T.test_prompts_have_no_short_forms_of_writer()
   local recent = { { role = "owner", text = "x" }, { role = "diary", text = "y" } }
   local all = { closed = prompt.open("B64", { seal = "closed" })[1].content,
     open = prompt.open("B64", { recent = recent, knowledge = "x", summaries = { "x" }, lore = "x",
-      tasks = TASKS_BLOCK, titles = TITLES })[1].content,
+      tasks = TASKS_BLOCK, titles = TITLES, write = WRITE })[1].content,
     open_closed = prompt.open("B64", { seal = "closed", recent = recent })[1].content,
     open_gen = prompt.open("B64", { persona = GEN_VIEW, recent = recent })[1].content,
     setup = prompt.setup("B64", "x")[1].content,
@@ -495,7 +497,7 @@ function T.test_prompts_have_no_user_forms()
     open_knowledge = prompt.open("B64", { knowledge = "x" })[1].content,
     open_sections = prompt.open("B64", { knowledge = { { title = "x", total = 1, docs = { { text = "x" } } },
       { total = 1, docs = { { text = "x" } } } } })[1].content,
-    open_tasks = prompt.open("B64", { tasks = TASKS_BLOCK, titles = TITLES })[1].content,
+    open_tasks = prompt.open("B64", { tasks = TASKS_BLOCK, titles = TITLES, write = WRITE })[1].content,
     open_history = prompt.open("B64", { recent = { { role = "owner", text = "x" } } })[1].content,
     modes = mode_lines(),
     closed_gen = prompt.open("B64", { seal = "closed", persona = GEN_VIEW })[1].content,
