@@ -551,8 +551,11 @@ end
   - `bases = { {id, title, slug, schema}… }`, `schema` — объект data source; `pages = { {id, title, source_id, version, body_version}… }`
   - `intent.MAX = 10`, `intent.SCHEMA_MAX_CHARS = 3000`, `intent.OPTIONS_MAX = 12`
   - `intent.schema_text(bases) -> строка`
-  - `intent.list(raw) -> { {op, base, page, props, text}… }, extra` — `extra`: сколько сверх десяти отброшено
-  - `intent.check(one, bases, pages) -> plan | nil, refusal`
+  - `intent.list(raw) -> { {op, base, page, props, text}… }, extra, unknown` — `extra`: сколько сверх десяти отброшено; `unknown`: сколько
+    отброшено чужих действий (`do` не из известных) — о них пишущему надо сказать (Task 8)
+  - `intent.check(one, bases, pages, offset) -> plan | nil, refusal` — `offset`: пояс устройства строкой `"+04:00"`, дописывается ко
+    времени без пояса; `nil` или не такая строка — время без пояса даёт `bad_value` (не строка роняет `check`). Смещение брать на дату
+    события, а не на «сейчас». `pages` — только живые страницы (`gone_at IS NULL`), отбор делает вызывающий
     - `plan = { op = "create_page" | "update_page" | "append_body", slug, base, page, page_id, version, body_version, properties, text,
       changes = { {name, shown}… } }`
     - `refusal = { code, op, base, page, arg }`; `code`: `no_base no_page many_pages no_prop bad_type bad_value unknown_option
