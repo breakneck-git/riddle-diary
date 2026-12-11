@@ -1,5 +1,6 @@
 -- Дочерний процесс KOReader для медленной работы (ответ модели, синхронизация): цикл интерфейса не
--- ждёт сеть. Один дочерний за раз (RAM Kindle); "answer" вытесняет идущую фоновую задачу ("sync", "summary").
+-- ждёт сеть. Один дочерний за раз (RAM Kindle); "answer" и "write" вытесняют идущую фоновую задачу ("sync",
+-- "summary"), но не друг друга.
 -- Среда (fork/pipe, планировщик, часы) приходит снаружи (sys, schedule, clock), поэтому модуль
 -- тестируется на Mac настоящими fork/pipe (tests/subprocess_shim.lua).
 -- Дочерний не трогает соединения SQLite родителя: fn получает только то, что замкнуло само.
@@ -12,6 +13,8 @@ local worker = {}
 
 worker.MAX_PAYLOAD = 32768
 worker.POLL_S = 0.2
+-- виды, которых ждёт человек: фоновую задачу вытесняют, сами идут до конца. Запись к тому же могла уже уйти демону
+worker.FOREGROUND = { answer = true, write = true }
 
 -- RSS дочернего в КБ (Linux); на Mac /proc нет — nil
 local function rss_kb()
@@ -118,15 +121,15 @@ function Runner:_poll(job)
   end
 end
 
--- kind: "answer" | "sync" | "summary"; fn() выполняется в дочернем и возвращает таблицу;
--- opts: timeout_s, on_done(payload | nil, err). -> true | nil, err ("busy", "spawn: …")
+-- kind: "answer" | "write" (worker.FOREGROUND) | фоновый ("sync", "summary", …); fn() выполняется в дочернем
+-- и возвращает таблицу; opts: timeout_s, on_done(payload | nil, err). -> true | nil, err ("busy", "spawn: …")
 function Runner:start(kind, fn, opts)
   local cur = self.cur
   if cur then
-    if not (kind == "answer" and cur.kind ~= "answer") then return nil, "busy" end
+    if worker.FOREGROUND[cur.kind] or not worker.FOREGROUND[kind] then return nil, "busy" end
     self.cur = nil
     self:_reap(cur.pid, cur.fd, true)
-    self.log("riddle: worker " .. cur.kind .. " preempted by answer")
+    self.log("riddle: worker " .. cur.kind .. " preempted by " .. kind)
     self:_finish(cur, nil, "cancelled")
   end
   local sys = self.sys

@@ -99,6 +99,7 @@ local ink = require("riddle_ink")
 local MapView = require("riddle_mapview")
 local mapjob = require("riddle.mapjob")
 local tray = require("riddle.tray")
+local worker = require("riddle.worker")
 
 -- Tunables (spike: constants; later: settings).
 local CFG = {
@@ -533,8 +534,10 @@ function Diary:respond(png, cb, wait)
             cb(answer, unlocked)
         end
         local function start()
-            local ok, err = self.runner:start("answer", job.run, { timeout_s = CFG.ceil_s, on_done = done })
-            if not ok then done(nil, err) end
+            self:whenFree(function()
+                local ok, err = self.runner:start("answer", job.run, { timeout_s = CFG.ceil_s, on_done = done })
+                if not ok then done(nil, err) end
+            end)
         end
         local state = net.state()
         if state == "up" then
@@ -588,6 +591,21 @@ function Diary:respond(png, cb, wait)
     logger.info(string.format("riddle: on_page -> text in %d ms, seal %s%s", time.to_ms(now() - t0),
         ctl.seal_open and "open" or "closed", unlocked and " (unlocked)" or ""))
     cb(text, unlocked)
+end
+
+-- fn goes at once; with an answer or a write in the runner (nothing preempts them) -- when that has ended, looked at
+-- every net_poll_s. A wiped page takes its wait along (resetPage)
+function Diary:whenFree(fn)
+    local kind = self.runner:busy()
+    if worker.FOREGROUND[kind] then logger.info("riddle: waiting for the running " .. kind) end
+    local function check()
+        if worker.FOREGROUND[self.runner:busy()] then
+            self:schedule(CFG.net_poll_s, check)
+            return
+        end
+        fn()
+    end
+    check()
 end
 
 -- background work waits for quiet: the pen up and its page gone (idle_task), no reply appearing, a free runner (a

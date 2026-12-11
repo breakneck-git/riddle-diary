@@ -162,6 +162,61 @@ function T.test_answer_preempts_summary()
   t.ok(shim.gone(env.pids[1]), "пересказ убит и собран")
 end
 
+-- запись в Notion могла уже уйти демону: новый ответ её не убивает, она доходит до on_done
+function T.test_answer_does_not_preempt_write()
+  local env = make()
+  local w, ans = recorder(), recorder()
+  env.runner:start("write", function() shim.sleep(0.3) return { written = true } end, { timeout_s = 5, on_done = w.fn })
+  local ok, err = env.runner:start("answer", function() return { n = 1 } end, { timeout_s = 5, on_done = ans.fn })
+  t.eq(ok, nil)
+  t.eq(err, "busy")
+  env.loop.run(1)
+  t.eq(w.calls, 1)
+  t.eq(w.payload and w.payload.written, true)
+  t.eq(ans.calls, 0)
+end
+
+-- запись просил человек: фоновая работа её не держит
+function T.test_write_preempts_background()
+  for _, kind in ipairs({ "classify", "summary", "sync" }) do
+    local env = make()
+    local back, w = recorder(), recorder()
+    env.runner:start(kind, function() shim.sleep(5) return {} end, { timeout_s = 60, on_done = back.fn })
+    env.loop.run(0.1)
+    t.ok(env.runner:start("write", function() return { written = true } end, { timeout_s = 5, on_done = w.fn }), kind)
+    t.eq(back.calls, 1, kind)
+    t.eq(back.err, "cancelled", kind)
+    t.eq(env.logs[1], "riddle: worker " .. kind .. " preempted by write")
+    env.loop.run(0.5)
+    t.eq(w.payload and w.payload.written, true, kind)
+    t.ok(shim.gone(env.pids[1]), kind .. " убит и собран")
+  end
+end
+
+function T.test_write_does_not_preempt_answer()
+  local env = make()
+  local ans, w = recorder(), recorder()
+  env.runner:start("answer", function() shim.sleep(0.3) return { answered = true } end, { timeout_s = 5, on_done = ans.fn })
+  local ok, err = env.runner:start("write", function() return {} end, { timeout_s = 5, on_done = w.fn })
+  t.eq(ok, nil)
+  t.eq(err, "busy")
+  env.loop.run(1)
+  t.eq(ans.calls, 1)
+  t.eq(ans.payload and ans.payload.answered, true)
+  t.eq(w.calls, 0)
+end
+
+-- две записи разом не идут: вторая ждёт первую, а не убивает её
+function T.test_write_does_not_preempt_write()
+  local env = make()
+  local w1, w2 = recorder(), recorder()
+  env.runner:start("write", function() shim.sleep(0.3) return { written = true } end, { timeout_s = 5, on_done = w1.fn })
+  t.eq(select(2, env.runner:start("write", function() return {} end, { timeout_s = 5, on_done = w2.fn })), "busy")
+  env.loop.run(1)
+  t.eq(w1.payload and w1.payload.written, true)
+  t.eq(w2.calls, 0)
+end
+
 -- ответ ответ не вытесняет
 function T.test_answer_does_not_preempt_answer()
   local env = make()
