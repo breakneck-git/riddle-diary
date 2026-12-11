@@ -405,6 +405,18 @@ function T.test_seal_and_feed_open_the_seal_then_feed_the_set()
   t.eq(#lines("ERROR"), 0, env.all)
 end
 
+-- один seal=, без feed=: на открытой печати прогон не кончается — рисуются все страницы списка
+function T.test_seal_alone_draws_every_page_whatever_the_seal()
+  local env = sealFeed("seal=A,A2,B,A", { keys = saved("A") })
+  local order = {}
+  for _, l in ipairs(lines("riddle: devtest seal page ")) do order[#order + 1] = l:match("page (%S+) %->") end
+  t.eq(table.concat(order, ","), "A,A2,B,A", env.all)
+  t.eq(#lines("riddle: devtest seal done pages=4"), 1, env.all)
+  t.eq(#lines("riddle: seal opened by key"), 2, "первая A открыла, A2 закрыла, последняя A открыла")
+  t.eq(#env.asked, 0, "записей нет")
+  t.eq(#lines("riddle: FEED"), 0, env.all)
+end
+
 -- второй прогон: образец с прошлого раза есть, первый же знак открывает. Второй закрыл бы её обратно — не рисуется
 function T.test_seal_and_feed_again_with_the_saved_key()
   local env = sealFeed(LINE, { keys = saved("A") })
