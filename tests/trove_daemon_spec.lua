@@ -118,16 +118,29 @@ end
 -- настоящая оболочка: run.sh — подделка, которая пишет начало и конец каждого вызова и тянет его TAKES секунд
 local TAKES = 0.3
 
--- f(D, slurp, log) с настоящим os.execute; slurp() — журнал вызовов, "stop< stop> " — начат и закончен
-local function with_shell(f)
+-- дескрипторы KOReader (fd 3 — /dev/kmsg, fd 11 — канал koreader.sh и reader.lua) фоновой цепочке не нужны: она
+-- закрывает их до всего прочего, внутри подоболочки, что уходит в фон
+function T.test_background_chain_closes_inherited_fds_first()
+  fresh()
+  D:ensure("open")
+  local cmd = execs[1]
+  local sub, close, first = cmd:find("( ", 1, true), cmd:find("/proc/self/fd/*", 1, true), call(cmd, "daemon")
+  t.ok(sub and close and first and sub < close and close < first, cmd)
+  t.ok(cmd:find('eval "exec $n>&-"', 1, true), cmd)
+end
+
+-- f(D, slurp, log) с настоящим os.execute; slurp() — журнал вызовов, "stop< stop> " — начат и закончен.
+-- extra(base) — строки в начало подделки run.sh; exec — обёртка вокруг os.execute
+local function with_shell(f, extra, exec)
   local saved = { daemon.SCRIPT, daemon.OUT }
   local base = os.tmpname()
   daemon.SCRIPT, daemon.OUT = base .. ".sh", base .. ".log"
   local calls = base .. ".calls"
   local h = assert(io.open(daemon.SCRIPT, "w"))
-  h:write("printf '%s< ' \"$1\" >>", calls, "\nsleep ", TAKES, "\nprintf '%s> ' \"$1\" >>", calls, "\n")
+  h:write(extra and extra(base) or "", "printf '%s< ' \"$1\" >>", calls, "\nsleep ", TAKES,
+    "\nprintf '%s> ' \"$1\" >>", calls, "\n")
   h:close()
-  local D2 = daemon.new{ exec = os.execute, clock = function() return 1000 end, log = function() end,
+  local D2 = daemon.new{ exec = exec or os.execute, clock = function() return 1000 end, log = function() end,
     exists = function(path) local x = io.open(path) if x then x:close() end return x ~= nil end }
   local function slurp()
     local x = io.open(calls)
@@ -166,6 +179,22 @@ function T.test_two_resumes_do_not_start_together()
     local want = "daemon< daemon> daemon< daemon> "
     t.eq(settled(slurp, want), want)
   end)
+end
+
+-- настоящая оболочка (/bin/sh): run.sh не видит открытых у вызывающего fd 7 и 11 (у KOReader — 3 и 11; 3 здесь
+-- занял бы каталог, который перечисляет сама подделка). Двузначный номер закрывает только оболочка, которая его
+-- понимает; старый ash (как dash) его оставляет, но цепочку не роняет
+function T.test_run_sh_does_not_inherit_the_callers_fds()
+  with_shell(function(D2, slurp, base)
+    D2:ensure("open")
+    settled(slurp, "daemon< daemon> ")
+    local x = assert(io.open(base .. ".fds"))
+    local fds = " " .. x:read("*a")
+    x:close()
+    t.ok(not fds:find(" 7 ", 1, true) and not fds:find(" 11 ", 1, true), "run.sh видел: " .. fds)
+  end, function(base)
+    return "for f in /dev/fd/*; do printf '%s ' ${f##*/}; done >" .. base .. ".fds\n"
+  end, function(cmd) return os.execute("exec 7</dev/null 11</dev/null; " .. cmd) end)
 end
 
 function T.test_exec_does_not_wait_and_leaves_no_marks()

@@ -388,7 +388,9 @@ function T.test_classify_result_saved_by_parent() -- runner:done({ text = …}) 
 Как устроено:
 - Одна команда и проверяет, и поднимает: `run.sh daemon` при живом демоне сразу выходит с `already running`
   (T/kindle/run.sh:203, та же `running()`, что у `status`). Отдельный `status` не нужен: чтение его вывода ждало бы.
-  Команда: `sh <SCRIPT> daemon </dev/null >/var/tmp/riddle-trove.log 2>&1 &`.
+  Команда: `sh <SCRIPT> daemon </dev/null >/var/tmp/riddle-trove.log 2>&1 &`. Фоновая подоболочка сначала закрывает
+  унаследованные fd > 2 (приёмка: у стража и синка были fd 3 — `/dev/kmsg`, fd 11 — канал koreader.sh и reader.lua);
+  двузначный — только если оболочка понимает такой номер (старый busybox ash, как dash, — нет: тогда он остаётся).
 - Каждый `ensure` проверяет, паузы нет. Пока дневник открыт — `D:watch(schedule)`: проверка `"watch"` раз в `CHECK_S` по
   таймеру интерфейса, `D:unwatch()` при закрытии. Нет файла `SCRIPT` — ничего. (Было: `"idle"` из простоя виджета. Приёмка
   на Kindle: после подачи последняя реплика стоит до касания, `Diary:maybeIdle` при `self.answer` выходит сразу, и убитый

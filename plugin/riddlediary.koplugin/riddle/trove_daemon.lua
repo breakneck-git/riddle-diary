@@ -22,13 +22,20 @@ end
 -- не защищён — stop раньше конца daemon отвечает «not running», и демон остаётся жить, а два daemon разом поднимают
 -- два процесса. Очередь — файл-метка на команду: ставится до ухода в фон, снимается с её концом; следующая ждёт
 -- метку предыдущей
+-- Начало фоновой цепочки: закрыть всё, что оставил открытым KOReader (на Kindle fd 3 — /dev/kmsg, fd 11 — канал, который
+-- держат koreader.sh и reader.lua), иначе демон держит их до конца. Номера — из /proc/self/fd (на Маке /dev/fd) самой
+-- подоболочки. Двузначный номер старый busybox ash, как dash, читает словом и `>&-`: `exec 11` упал бы и оборвал
+-- цепочку, поэтому такой закрывается, только если проба в подоболочке прошла; иначе остаётся открытым
+local CLOSE_FDS = 'for f in /proc/self/fd/* /dev/fd/*; do n=${f##*/}; case $n in [3-9]|[1-9][0-9]*) ' ..
+  '{ [ ${#n} -eq 1 ] || (eval "exec $n>&-") 2>/dev/null; } && eval "exec $n>&-";; esac; done; '
+
 local function run(self, modes)
   local before = daemon.OUT .. "." .. self.n
   self.n = self.n + 1
   local mark = daemon.OUT .. "." .. self.n
   local calls = {}
   for i, mode in ipairs(modes) do calls[i] = "sh " .. daemon.SCRIPT .. " " .. mode .. "; " end
-  self.exec("true >" .. mark .. "; (n=0; while [ -e " .. before .. " ] && [ $n -lt " .. TURN_S ..
+  self.exec("true >" .. mark .. "; ( " .. CLOSE_FDS .. "n=0; while [ -e " .. before .. " ] && [ $n -lt " .. TURN_S ..
     " ]; do sleep 1; n=$((n+1)); done; " .. table.concat(calls) .. "rm -f " .. mark .. ") </dev/null >" ..
     daemon.OUT .. " 2>&1 &")
 end
