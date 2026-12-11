@@ -600,7 +600,7 @@ function devtest.install(Diary, h)
             end
             logger.info(string.format("riddle: FEED %d/%d start: %s", i, n, what))
             local t0 = now()
-            local text = ctl:on_page(path)
+            local text = ctl:on_page(path, "answer") -- пределы живого ответа: мерим то, что видит владелец
             local ms = time.to_ms(now() - t0)
             times[#times + 1] = ms
             logger.info(string.format("riddle: FEED %d/%d %d ms, seal %s, png left %s: %s", i, n, ms,

@@ -14,7 +14,8 @@ local app = {}
 
 app.BUDGET_S = 8
 -- путь ответа в дочернем процессе (потолок riddle_diarywidget CFG.ceil_s = 30 с): бюджет цепочки и
--- потолок одной попытки провайдера; синхронные вызовы (пересказ, devtest) — BUDGET_S и 4 с llm
+-- потолок одной попытки провайдера (те же пределы у подачи devtest: Chain:call с limits = "answer"); синхронные
+-- вызовы (пересказ, виджет без runner) — BUDGET_S и 4 с llm
 app.ANSWER_BUDGET_S = 25
 app.ANSWER_ATTEMPT_S = 12
 -- потолок попытки по длине ответа (llm.call attempt_base_s/attempt_per_token_s), не больше ANSWER_ATTEMPT_S. Замеры
@@ -418,11 +419,26 @@ function Chain:_run_retry(providers, messages, want_json, log, on_dead, limits, 
   return result
 end
 
--- opts: { max_tokens } — потолок ответа этого вызова (пересказ сессии); retry — повтор по ответу (_run_retry)
+-- пределы цепочки по имени: "answer" — путь ответа (ANSWER_*), "gen" — генерация персоны (GEN_*); другое и nil — nil,
+-- синхронные BUDGET_S и потолок попытки llm
+local function limits_of(name)
+  if name == "gen" then
+    return { budget_s = app.GEN_BUDGET_S, attempt_s = app.GEN_ATTEMPT_S, proxy_attempt_s = app.GEN_PROXY_ATTEMPT_S,
+      reserve_s = app.GEN_RESERVE_S }
+  end
+  if name == "answer" then
+    return { budget_s = app.ANSWER_BUDGET_S, attempt_s = app.ANSWER_ATTEMPT_S,
+      proxy_attempt_s = app.ANSWER_PROXY_ATTEMPT_S, reserve_s = app.ANSWER_RESERVE_S,
+      attempt_base_s = app.ANSWER_ATTEMPT_BASE_S, attempt_per_token_s = app.ANSWER_ATTEMPT_PER_TOKEN_S }
+  end
+end
+
+-- opts: { max_tokens } — потолок ответа этого вызова (пересказ сессии); retry — повтор по ответу (_run_retry);
+-- limits — пределы по имени (limits_of; "answer" — подача devtest, чтобы мерить живой путь), nil — синхронные
 function Chain:call(messages, want_json, opts)
   local log = self.d.log or function() end
-  return self:_run_retry(self:_providers(), messages, want_json, log, function(id) self.dead[id] = true end, nil,
-    opts and { max_tokens = opts.max_tokens, retry = opts.retry })
+  return self:_run_retry(self:_providers(), messages, want_json, log, function(id) self.dead[id] = true end,
+    limits_of(opts and opts.limits), opts and { max_tokens = opts.max_tokens, retry = opts.retry })
 end
 
 -- -> fn() для дочернего процесса; fn() -> payload { result, err, logs, dead };
@@ -431,12 +447,7 @@ end
 -- повтор (retry) — тоже в дочернем, в общий бюджет ANSWER_BUDGET_S. opts.limits = "gen" — бюджет генерации (GEN_*)
 function Chain:remote_fn(messages, want_json, opts)
   local providers = self:_providers()
-  local limits = opts and opts.limits == "gen"
-    and { budget_s = app.GEN_BUDGET_S, attempt_s = app.GEN_ATTEMPT_S, proxy_attempt_s = app.GEN_PROXY_ATTEMPT_S,
-      reserve_s = app.GEN_RESERVE_S }
-    or { budget_s = app.ANSWER_BUDGET_S, attempt_s = app.ANSWER_ATTEMPT_S, proxy_attempt_s = app.ANSWER_PROXY_ATTEMPT_S,
-      reserve_s = app.ANSWER_RESERVE_S, attempt_base_s = app.ANSWER_ATTEMPT_BASE_S,
-      attempt_per_token_s = app.ANSWER_ATTEMPT_PER_TOKEN_S }
+  local limits = limits_of(opts and opts.limits == "gen" and "gen" or "answer")
   return function()
     local logs, dead = {}, {}
     local result, err = self:_run_retry(providers, messages, want_json,

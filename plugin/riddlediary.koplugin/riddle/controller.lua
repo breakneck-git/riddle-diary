@@ -1343,12 +1343,13 @@ end
 
 -- синхронный путь (devtest, виджет без runner — runner не поднялся, main.lua): begin -> llm_call -> тот же разбор
 -- ответа (_settle; текст | nil, действие); случайное касание -> nil. Срок печати, вышедший за время llm_call, — та же
--- сверка эпохи, что у finish
-function Controller:on_page(png_path)
+-- сверка эпохи, что у finish. limits — пределы цепочки по имени (app: "answer" — живого ответа, так подаёт devtest),
+-- nil — синхронные
+function Controller:on_page(png_path, limits)
   local job, text = self:_begin(png_path, false)
   if not job then return text end
   return self:_settle(job, function()
-    return self.deps.llm_call(job.messages, true, job.retry and { retry = job.retry } or nil)
+    return self.deps.llm_call(job.messages, true, (job.retry or limits) and { retry = job.retry, limits = limits } or nil)
   end)
 end
 
