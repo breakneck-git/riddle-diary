@@ -151,6 +151,21 @@ function T.test_classify_starts_on_changed_schema_only()
   t.eq(count(p.LOG, "riddle: classify start (idle)"), 1, table.concat(p.LOG, "\n"))
 end
 
+-- проверка идёт на потоке интерфейса раз в минуту: свойства и тела страниц она не разбирает. Битый JSON в каждой
+-- странице ей не мешает — ни когда схемы те же, ни когда изменились
+function T.test_check_does_not_parse_pages()
+  local p = flagged{}
+  p.plugin:openDiary()
+  p.runner:done({ res = RES, logs = {}, ms = 5 })
+  exec(trove.PATH, "UPDATE pages SET props_json = '{'")
+  idle(p, 61)
+  t.eq(#p.runner.jobs, 1)
+  exec(trove.PATH, DROP_STORE_OPTION)
+  idle(p, 61)
+  t.eq(kinds(p), "classify classify")
+  t.eq(count(p.LOG, "riddle: classify check failed"), 0, table.concat(p.LOG, "\n"))
+end
+
 -- базу закрыли в Notion (403/404) — набор схем другой
 function T.test_classify_starts_when_a_database_is_refused()
   for _, http in ipairs({ 403, 404 }) do

@@ -9,6 +9,7 @@ local shim = require("subprocess_shim")
 local knowledge = require("riddle.knowledge")
 local nt = require("riddle.notion_text")
 local trove = require("riddle.trove")
+local classes = require("riddle.classes")
 local docs = require("riddle.notion_docs")
 local notion_tasks = require("riddle.notion_tasks")
 local sync = require("riddle.sync")
@@ -489,6 +490,39 @@ function T.test_tasks_outlive_a_refused_projects_database()
     for _, r in ipairs(V:tasks_of(TASKS)) do
       t.eq(r.project, nil, http); t.eq(r.archived, false, http)
     end
+  end
+end
+
+-- схемы баз без страниц (trove.read_sources) — те же, что по полному снимку: хэш, число строк, глубина
+function T.test_sources_alone_equal_the_snapshot()
+  local shopping = " WHERE collection = 'shopping'"
+  local cases = {
+    ["фикстура"] = { 3, "SELECT 1" },
+    ["база закрыта"] = { 2, "UPDATE sync_state SET attempt_http = 403" .. shopping },
+    ["база удалена"] = { 2, "UPDATE sync_state SET attempt_http = 404" .. shopping },
+    ["база в корзине"] = { 2, "UPDATE data_sources SET schema_json = json_set(schema_json, '$.in_trash', json('true'))" ..
+      shopping },
+    ["все строки базы в корзине"] = { 3, "UPDATE pages SET gone_at = '2026-12-02' WHERE data_source_id = '" ..
+      TASKS .. "'" },
+    ["строк в базе нет"] = { 3, "DELETE FROM pages WHERE data_source_id = '" .. TASKS .. "'" },
+  }
+  for name, c in pairs(cases) do
+    local path = changed(FIX .. "trove.db", c[2])
+    local full, by_id = {}, {}
+    local whole = snap(path)
+    for _, col in ipairs(notion_tasks.view(whole, { rules_by_id = {} }):collections()) do full[col.id] = col end
+    local expected = classes.schemas(whole.sources, function(id) return full[id].items end,
+      function(src) return full[src.id].depth end)
+    local light = trove.read_sources(path)
+    for _, src in ipairs(light.sources) do by_id[src.id] = src end
+    local got = classes.schemas(light.sources, function(id) return light.items[id] end,
+      function(src) return notion_tasks.depth(src, by_id) end)
+    t.eq(#got, c[1], name)
+    for i, e in ipairs(expected) do
+      t.eq(got[i].id, e.id, name); t.eq(got[i].title, e.title, name)
+      t.eq(got[i].items, e.items, name); t.eq(got[i].depth, e.depth, name)
+    end
+    t.eq(notion_tasks.schema_hash(got), notion_tasks.schema_hash(expected), name)
   end
 end
 

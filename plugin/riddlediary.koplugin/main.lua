@@ -312,14 +312,14 @@ end
 
 local CLASSIFY_TIMEOUT_S = 30 -- one pass of the chain (app.ANSWER_BUDGET_S) and the child's start, like an answer
 
--- the schemas of Trove's databases for the classification; the rows are counted by the view, as the tasks see them
+-- the schemas of Trove's databases for the classification. On the UI thread once in SYNC_CHECK_S: no page is parsed
+-- (trove.read_sources). Pages have no parent in trove.db, so only a database at the root has a depth
 local function readSchemas()
-    local notion_tasks = require("riddle.notion_tasks")
-    local snap = require("riddle.trove").read()
-    local seen = {}
-    for _, c in ipairs(notion_tasks.view(snap, { rules_by_id = {} }):collections()) do seen[c.id] = c end
-    return require("riddle.classes").schemas(snap.sources, function(id) return seen[id].items end,
-        function(src) return seen[src.id].depth end)
+    local depth = require("riddle.notion_tasks").depth
+    local bases, by_id = require("riddle.trove").read_sources(), {}
+    for _, src in ipairs(bases.sources) do by_id[src.id] = src end
+    return require("riddle.classes").schemas(bases.sources, function(id) return bases.items[id] end,
+        function(src) return depth(src, by_id) end)
 end
 
 -- the classification's end, in the parent, the store's only writer here. Preempted by an answer ("cancelled"): the

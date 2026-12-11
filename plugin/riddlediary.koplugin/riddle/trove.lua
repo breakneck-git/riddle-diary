@@ -86,26 +86,46 @@ local function page_of(id, props_json, edited, gone, names)
   return { object = "page", id = id, properties = properties, last_edited_time = edited, in_trash = gone }
 end
 
+-- f(id, имя коллекции, источник формы API) на каждый читаемый источник (и на PAGES), по id: баз в корзине и с
+-- ответом trove.GONE здесь нет — единственное место этого отсева
+local function each_source(conn, f)
+  each(conn, "SELECT id, collection, schema_json FROM data_sources WHERE schema_json IS NOT NULL AND collection " ..
+    "NOT IN (SELECT collection FROM sync_state WHERE attempt_http IN (" .. table.concat(trove.GONE, ", ") .. ")) " ..
+    "ORDER BY id", function(row)
+      local source = decode(row[3], "data_sources.schema_json")
+      if not (source.in_trash or source.archived) then f(row[1], row[2], source) end
+    end)
+end
+
+local function read_sources(conn)
+  local out = { sources = {}, items = {} }
+  each_source(conn, function(id, slug, source)
+    if slug == PAGES then return end
+    out.sources[#out.sources + 1] = source
+    out.items[id] = 0
+  end)
+  each(conn, "SELECT data_source_id, COUNT(*) FROM pages WHERE gone_at IS NULL GROUP BY data_source_id", function(row)
+    if out.items[row[1]] then out.items[row[1]] = tonumber(row[2]) end
+  end)
+  return out
+end
+
 local function read_snapshot(conn)
   local snap = { sources = {}, rows = {}, loose = {}, titles = {}, bodies = {}, slugs = {}, versions = {},
     body_versions = {} }
   local names, pages_of = {}, {} -- по id источника: имена свойств; список, куда идут его страницы
-  each(conn, "SELECT id, collection, schema_json FROM data_sources WHERE schema_json IS NOT NULL AND collection " ..
-    "NOT IN (SELECT collection FROM sync_state WHERE attempt_http IN (" .. table.concat(trove.GONE, ", ") .. ")) " ..
-    "ORDER BY id", function(row)
-      local id, slug, source = row[1], row[2], decode(row[3], "data_sources.schema_json")
-      if source.in_trash or source.archived then return end
-      names[id] = {}
-      for name, prop in pairs(source.properties or {}) do names[id][prop.id] = name end
-      if slug == PAGES then
-        pages_of[id] = snap.loose
-        return
-      end
-      snap.sources[#snap.sources + 1] = source
-      snap.slugs[id] = slug
-      snap.rows[id] = {}
-      pages_of[id] = snap.rows[id]
-    end)
+  each_source(conn, function(id, slug, source)
+    names[id] = {}
+    for name, prop in pairs(source.properties or {}) do names[id][prop.id] = name end
+    if slug == PAGES then
+      pages_of[id] = snap.loose
+      return
+    end
+    snap.sources[#snap.sources + 1] = source
+    snap.slugs[id] = slug
+    snap.rows[id] = {}
+    pages_of[id] = snap.rows[id]
+  end)
   each(conn, "SELECT id, data_source_id, props_json, last_edited_time, gone_at IS NOT NULL, version FROM pages " ..
     "ORDER BY id", function(row)
       local id, list = row[1], pages_of[row[2]]
@@ -123,28 +143,47 @@ local function read_snapshot(conn)
   return snap
 end
 
--- вся база одной читающей транзакцией: запись демона между запросами в снимок не попадёт. ->
+-- read(conn) одной читающей транзакцией: запись демона между запросами в результат не попадёт
+local function in_tx(conn, read)
+  conn:exec("BEGIN")
+  local ok, v = pcall(read, conn)
+  pcall(conn.exec, conn, "ROLLBACK") -- читающая транзакция: фиксировать нечего
+  if not ok then error(reason(v), 0) end
+  return v
+end
+
+-- вся база. ->
 -- { sources = { источник формы API … }, rows = { [id источника] = { page … } }, loose = { page … } (вне баз),
 --   slugs = { [id источника] = имя коллекции Trove }, titles, bodies (markdown), versions, body_versions — по id
 --   страницы }. Базы в корзине или с ответом trove.GONE нет нигде, кроме bodies и body_versions (они — по всем
 --   страницам); страница из корзины — в rows/loose с in_trash = true, в titles её нет.
 -- Сбой чтения — error одной строкой
 function R:snapshot()
-  self.conn:exec("BEGIN")
-  local ok, snap = pcall(read_snapshot, self.conn)
-  pcall(self.conn.exec, self.conn, "ROLLBACK") -- читающая транзакция: фиксировать нечего
-  if not ok then error(reason(snap), 0) end
-  return snap
+  return in_tx(self.conn, read_snapshot)
 end
 
--- снимок базы по пути (nil — trove.PATH): открыть, прочитать, закрыть. Любой сбой — error одной строкой
-function trove.read(path)
+-- только базы, без разбора страниц и тел -> { sources — как в снимке, items = { [id источника] = строк не в
+-- корзине } }. Сбой чтения — error одной строкой
+function R:sources()
+  return in_tx(self.conn, read_sources)
+end
+
+-- базу по пути (nil — trove.PATH) открыть, прочитать методом R, закрыть. Любой сбой — error одной строкой
+local function read_once(path, method)
   local reader, err = trove.open(path or trove.PATH)
   if not reader then error(err, 0) end
-  local ok, snap = pcall(reader.snapshot, reader)
+  local ok, v = pcall(reader[method], reader)
   reader:close()
-  if not ok then error(snap, 0) end
-  return snap
+  if not ok then error(v, 0) end
+  return v
+end
+
+function trove.read(path)
+  return read_once(path, "snapshot")
+end
+
+function trove.read_sources(path)
+  return read_once(path, "sources")
 end
 
 return trove
