@@ -291,6 +291,27 @@ function T.test_number_that_json_would_spoil()
   refused(p, r, "bad_value", "в тексте — тоже не порча")
 end
 
+-- от 16 цифр %.15g пишет число с порядком (1.23456789012345e+15): значение то же, но в тексте стояло бы не оно
+function T.test_number_in_text_is_written_as_given_or_refused()
+  for _, c in ipairs({ { 5, "5" }, { 1984, "1984" }, { 19.99, "19.99" }, { -7, "-7" }, { 0, "0" }, { 0.001, "0.001" },
+    { 123456789012340, "123456789012340" }, { 999999999999999, "999999999999999" },
+    { -999999999999999, "-999999999999999" } }) do
+    for _, name in ipairs({ "Название", "Заметка" }) do t.eq(sent(name, c[1]), '"' .. c[2] .. '"', name) end
+  end
+  for _, v in ipairs({ 1000000000000000, 1234567890123450, -1234567890123450, 1234567890123456, 12345678901234500,
+    1e20, 0.00001 }) do
+    for _, name in ipairs({ "Название", "Заметка", "Магазин" }) do
+      local p, r = check_update({ [name] = v })
+      t.eq(refused(p, r, "bad_value", name .. " " .. string.format("%.17g", v)).arg, name)
+    end
+  end
+  t.eq(sent("Заметка", "1234567890123450"), '"1234567890123450"', "строкой — как написано")
+  -- число в поле-числе с порядком остаётся числом
+  local got, shown = sent("Сколько", 1e15)
+  t.eq(json.decode(got), 1e15)
+  t.eq(shown, "1e+15")
+end
+
 function T.test_bad_values()
   local cases = {
     { "Сколько", true }, { "Сколько", "inf" }, { "Сколько", "nan" }, { "Сколько", "0x10" }, { "Сколько", math.huge },

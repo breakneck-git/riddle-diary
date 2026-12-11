@@ -46,12 +46,13 @@ local function by_name(list, name)
   return n == 1 and found or nil
 end
 
--- строка или число строкой (год, вариант «5» модель пишет числом); число, которое строкой стало бы другим, — nil
+-- строка или число строкой (год, вариант «5» модель пишет числом); число, которое строкой стало бы другим или записалось
+-- бы с порядком ("1.23456789012345e+15": от 16 цифр и мельче 0.0001), — nil
 local function text_of(v)
   if type(v) == "string" then return str.trim(v) end
   if not terrain.num(v) then return nil end
   local s = notion_text.number(v)
-  return tonumber(s) == v and s or nil
+  return tonumber(s) == v and not s:find("e", 1, true) and s or nil
 end
 
 -- Значение свойства по типу: read(value, prop, offset) -> что уйдёт демону, как показать ("" — значение стирается) |
@@ -84,7 +85,7 @@ local function read_number(v)
     v = v:match("^[+-]?%d+%.?%d*$") and tonumber(v)
   end
   -- dkjson пишет число через tostring (%.14g): длиннее ушло бы другим числом
-  if terrain.num(v) and tonumber(tostring(v)) == v then return v, text_of(v) end
+  if terrain.num(v) and tonumber(tostring(v)) == v then return v, notion_text.number(v) end
   return nil, nil, "bad_value"
 end
 
