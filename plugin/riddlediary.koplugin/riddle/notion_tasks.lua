@@ -203,6 +203,7 @@ end
 local SCHEMA_TYPES = { status = true, select = true, checkbox = true, relation = true, date = true }
 local CLOSABLE = { status = true, select = true, checkbox = true }
 
+-- options схемы (select, status, multi_select) -> имена вариантов
 local function option_names(list)
   local out = {}
   for _, o in ipairs(type(list) == "table" and list or {}) do
@@ -210,6 +211,7 @@ local function option_names(list)
   end
   return out
 end
+notion_tasks.option_names = option_names
 
 -- схема базы для классификации -> { props = { { name, type, options?, groups? } … } } (по имени) | nil.
 -- Варианты и группы — именами (id вариантов модели не нужны); строк и значений нет.

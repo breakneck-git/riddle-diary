@@ -43,8 +43,10 @@ local PAGES = {
   { id = "p-ideas", title = "Идеи", source_id = "pages", version = "v4", body_version = "b4" },
 }
 
-local function check_update(props)
-  return intent.check({ op = "update", base = "Покупки", page = "Молоко", props = props }, BASES, PAGES)
+local OFFSET = "+04:00" -- пояс устройства
+
+local function check_update(props, offset)
+  return intent.check({ op = "update", base = "Покупки", page = "Молоко", props = props }, BASES, PAGES, offset)
 end
 
 local function check_create(props, text)
@@ -53,7 +55,7 @@ end
 
 -- значение свойства, каким оно уйдёт демону (после JSON)
 local function sent(name, value)
-  local p, r = check_update({ [name] = value })
+  local p, r = check_update({ [name] = value }, OFFSET)
   t.ok(p, name .. ": отказ " .. tostring(r and r.code))
   return json.encode(p.properties[name]), p.changes[1].shown
 end
@@ -207,7 +209,8 @@ function T.test_values_as_daemon_takes_them()
     { "Теги", { "Дом", "еда", "дом" }, '["дом","еда"]', "дом, еда" }, { "Теги", "еда", '["еда"]' },
     { "Ссылка", "https://x.y", '"https://x.y"' }, { "Почта", "a@b.c", '"a@b.c"' }, { "Телефон", "+7 900", '"+7 900"' },
     { "Срок", "2028-02-29", '{"start":"2028-02-29"}', "2028-02-29" },
-    { "Срок", "2026-12-12 18:30", '{"start":"2026-12-12T18:30"}' },
+    { "Срок", "2026-12-12 18:30", '{"start":"2026-12-12T18:30+04:00"}', "2026-12-12T18:30+04:00" },
+    { "Срок", "2026-12-12T18:30:05", '{"start":"2026-12-12T18:30:05+04:00"}' },
     { "Срок", "2026-12-12T18:30:00+03:00", '{"start":"2026-12-12T18:30:00+03:00"}' },
     { "Срок", "2026-12-12T18:30Z", '{"start":"2026-12-12T18:30Z"}' },
     { "Срок", { start = "2026-12-12" }, '{"start":"2026-12-12"}' },
@@ -221,6 +224,36 @@ function T.test_values_as_daemon_takes_them()
   local p = check_update({ ["Срок"] = { start = "2026-12-12", ["end"] = "2026-12-14" } })
   t.eq(p.properties["Срок"].start .. "/" .. p.properties["Срок"]["end"], "2026-12-12/2026-12-14")
   t.eq(p.changes[1].shown, "2026-12-12 – 2026-12-14")
+end
+
+-- время без пояса Notion и демон считают UTC (write_values.py, _instant): дописывается пояс устройства; он неизвестен —
+-- отказ, а не молчаливый сдвиг на несколько часов
+function T.test_local_time_gets_device_offset()
+  local p = check_update({ ["Срок"] = { start = "2026-12-12T10:00", ["end"] = "2026-12-12T11:00Z" } }, "-03:30")
+  t.eq(p.properties["Срок"].start, "2026-12-12T10:00-03:30")
+  t.eq(p.properties["Срок"]["end"], "2026-12-12T11:00Z", "свой пояс не тронут")
+  for _, offset in ipairs({ false, "", "04:00", "+4", "Europe/Paris", "+25:00" }) do
+    local n, r = check_update({ ["Статус"] = "куплено", ["Срок"] = "2026-12-12 18:30" }, offset or nil)
+    t.eq(refused(n, r, "bad_value", "смещение " .. tostring(offset)).arg, "Срок")
+  end
+  t.eq(check_update({ ["Срок"] = "2026-12-12" }).properties["Срок"].start, "2026-12-12", "дате пояс не нужен")
+  t.eq(check_update({ ["Срок"] = "2026-12-12T18:30Z" }).properties["Срок"].start, "2026-12-12T18:30Z")
+  local c = intent.check({ op = "create", base = "Покупки", props = { ["Название"] = "x", ["Срок"] = "2026-12-12 18:30" } },
+    BASES, {}, OFFSET)
+  t.eq(c.properties["Срок"].start, "2026-12-12T18:30+04:00", "и у новой строки")
+end
+
+-- dkjson пишет число через tostring (%.14g): длиннее ушло бы в Notion другим числом
+function T.test_number_that_json_would_spoil()
+  for _, v in ipairs({ 123456789012345, "123456789012345", 0.123456789012345 }) do
+    local p, r = check_update({ ["Сколько"] = v })
+    t.eq(refused(p, r, "bad_value", tostring(v)).arg, "Сколько")
+  end
+  t.eq(sent("Сколько", 12345678901234), "12345678901234")
+  t.eq(sent("Сколько", 0.1), "0.1")
+  t.eq(sent("Заметка", 123456789012345), '"123456789012345"', "в текст влезает")
+  local p, r = check_update({ ["Заметка"] = 1234567890123456 })
+  refused(p, r, "bad_value", "в тексте — тоже не порча")
 end
 
 function T.test_bad_values()
@@ -237,7 +270,7 @@ function T.test_bad_values()
     { "Срок", { start = "2026-12-12T10:00", time_zone = "Europe/Paris" } },
   }
   for i, c in ipairs(cases) do
-    local p, r = check_update({ [c[1]] = c[2] })
+    local p, r = check_update({ [c[1]] = c[2] }, OFFSET)
     t.eq(refused(p, r, "bad_value", i .. " " .. c[1]).arg, c[1])
   end
 end
@@ -275,10 +308,11 @@ function T.test_list_reads_actions()
 end
 
 function T.test_list_tolerates_garbage()
-  for i, raw in ipairs({ "", 5, true, {}, { {} }, { "x" }, { { ["do"] = "delete" } }, { { ["do"] = 5 } } }) do
-    local l, extra = intent.list(raw)
+  for i, raw in ipairs({ "", 5, true, {}, { {} }, { "x" } }) do
+    local l, extra, unknown = intent.list(raw)
     t.eq(#l, 0, "случай " .. i)
     t.eq(extra, 0)
+    t.eq(unknown, 0, "мусор — не действие: говорить не о чем")
   end
   t.eq(#intent.list(nil), 0)
   -- null в списке — дырка таблицы: действия после неё не теряются
@@ -288,14 +322,26 @@ function T.test_list_tolerates_garbage()
   refused(p, r, "no_page", "мусор в полях — отказ, а не падение")
 end
 
+-- просили то, чего дневник не умеет: действие отброшено, но сосчитано — пишущему об этом скажут
+function T.test_unknown_actions_are_counted()
+  local l, extra, unknown = intent.list({ { ["do"] = "delete", page = "Молоко" }, { ["do"] = "append", page = "Идеи",
+    text = "x" }, { ["do"] = 5 }, { page = "Молоко" }, {} })
+  t.eq(#l, 1)
+  t.eq(extra, 0)
+  t.eq(unknown, 3, "чужое, не строка, без действия; пустой объект — мимо")
+  l, extra, unknown = intent.list({ ["do"] = "delete", page = "Молоко" })
+  t.eq(#l .. "/" .. extra .. "/" .. unknown, "0/0/1", "один объект вместо списка")
+end
+
 function T.test_more_than_ten()
   local twelve = {}
   for i = 1, 12 do twelve[i] = { ["do"] = "create", base = "Покупки", props = { ["Название"] = "Дело " .. i } } end
-  local l, extra = intent.list(twelve)
+  local l, extra, unknown = intent.list(twelve)
   t.eq(intent.MAX, 10)
   t.eq(#l, 10)
   t.eq(l[10].props["Название"], "Дело 10", "остаются первые")
   t.eq(extra, 2)
+  t.eq(unknown, 0, "сверх десяти — не чужое")
 end
 
 -- Профиль записи демона (write = ["*"]) пускает и replace_body, и delete_blocks, и update_block: сужает только этот
@@ -315,7 +361,8 @@ function T.test_only_three_operations_can_come_out()
   for _, op in ipairs(words) do
     local body = { base = "Покупки", page = "Молоко", props = { ["Название"] = "x" }, text = "x" }
     body["do"] = op
-    t.eq(#intent.list({ body }), 0, "список: " .. op)
+    local l, _, unknown = intent.list({ body })
+    t.eq(#l .. "/" .. unknown, "0/1", "список: " .. op)
     body["do"], body.op = nil, op
     t.eq(#intent.list({ body }), 0, "op вместо do: " .. op)
     local p, r = intent.check(body, BASES, PAGES)
@@ -377,15 +424,16 @@ function T.test_schema_text_capped()
   t.eq(intent.schema_text({}), "")
 end
 
--- настоящая схема Trove (фикстура собрана кодом форка), а не подделка из этого файла
-local function trove_fixture()
+-- настоящая схема Trove (фикстура собрана кодом форка), а не подделка из этого файла; with_gone — и страницы из корзины
+local function trove_fixture(with_gone)
   local conn = SQ3.open("tests/fixtures/trove/trove.db", "ro")
   local bases, pages = {}, {}
   local rows = conn:exec("SELECT id, collection, title, schema_json FROM data_sources WHERE id <> 'pages'")
   for i = 1, #rows[1] do
     bases[i] = { id = rows[1][i], slug = rows[2][i], title = rows[3][i], schema = json.decode(rows[4][i]) }
   end
-  rows = conn:exec("SELECT id, data_source_id, version, props_json FROM pages")
+  rows = conn:exec("SELECT id, data_source_id, version, props_json FROM pages" ..
+    (with_gone and "" or " WHERE gone_at IS NULL"))
   for i = 1, #rows[1] do
     pages[i] = { id = rows[1][i], source_id = rows[2][i], version = rows[3][i],
       title = json.decode(rows[4][i]).title.title[1].plain_text }
@@ -413,6 +461,21 @@ function T.test_real_trove_schema()
   t.eq(#refused(n, r, "many_pages").arg, 2)
   n, r = intent.check({ op = "update", page = "Pack bags", props = { Project = "Flat" } }, bases, pages)
   refused(n, r, "bad_type")
+end
+
+-- живые страницы отбирает вызывающий (шапка intent.lua): признака корзины в списке нет, и без отбора страница из
+-- корзины даёт план, а её живая тёзка — ложный many_pages
+function T.test_trashed_page_is_the_callers_to_drop()
+  local one = { op = "append", page = "Old soap", text = "x" }
+  local bases, live = trove_fixture()
+  local p, r = intent.check(one, bases, live)
+  refused(p, r, "no_page", "поданы живые")
+  local _, all = trove_fixture(true)
+  t.eq(#all, #live + 1, "в фикстуре одна страница в корзине")
+  t.eq(intent.check(one, bases, all).page_id, "00000000-0003-4000-8000-000000000005", "без отбора — план по корзине")
+  all[#all + 1] = { id = "new", title = "Old soap", source_id = bases[1].id }
+  p, r = intent.check(one, bases, all)
+  refused(p, r, "many_pages", "тёзка в корзине")
 end
 
 t.run(T)

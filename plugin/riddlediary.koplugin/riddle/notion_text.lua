@@ -23,6 +23,7 @@ local function number(n)
   if type(n) ~= "number" then return "" end
   return string.format("%.15g", n)
 end
+nt.number = number
 
 local function date(d)
   if type(d) ~= "table" or type(d.start) ~= "string" then return "" end

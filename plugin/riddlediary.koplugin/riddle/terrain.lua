@@ -177,7 +177,9 @@ function terrain.compact(raw, center, field)
            streets = streets, buildings = buildings }
 end
 
+-- конечное число (не nan и не бесконечность)
 local function num(v) return type(v) == "number" and v == v and v > -math.huge and v < math.huge end
+terrain.num = num
 
 -- точки местности — целые пиксели строго внутри (−COORD_MAX, COORD_MAX): на этом держится карта (cast): ключ узла
 -- сети (node_key) уникален только для целых x и |y| < COORD_MAX, корзины обхода рассчитаны на рёбра ≥ 1 px

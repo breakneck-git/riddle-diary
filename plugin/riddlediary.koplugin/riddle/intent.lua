@@ -2,11 +2,14 @@
 -- Чистые функции: ни файлов, ни сокета. Правила значений повторяют демон Trove (T/src/trove/write_values.py), чтобы
 -- отказать словами, а не кодом; последнее слово — за ним.
 -- bases = { {id, title, slug, schema}… }, schema — объект data source Notion; pages = { {id, title, source_id, version,
--- body_version}… }, у страницы вне баз source_id не из bases.
+-- body_version}… }, у страницы вне баз source_id не из bases. Страницы подаёт вызывающий — только живые (в trove.db
+-- gone_at IS NULL): признака корзины здесь нет, страница из корзины дала бы план, а её живая тёзка — ложный many_pages.
 local json = require("dkjson")
+local notion_tasks = require("riddle.notion_tasks")
 local notion_text = require("riddle.notion_text")
 local str = require("riddle.str")
 local tasks = require("riddle.tasks")
+local terrain = require("riddle.terrain")
 
 local intent = {}
 
@@ -30,11 +33,7 @@ end
 -- имена вариантов select, status, multi_select по схеме
 local function option_names(prop)
   local spec = prop[prop.type]
-  local out = {}
-  for _, o in ipairs(type(spec) == "table" and type(spec.options) == "table" and spec.options or {}) do
-    if type(o) == "table" and type(o.name) == "string" then out[#out + 1] = o.name end
-  end
-  return out
+  return notion_tasks.option_names(type(spec) == "table" and spec.options)
 end
 
 -- элемент list, названный name: точное равенство, затем единственное равенство tasks.fold -> элемент | nil
@@ -47,17 +46,15 @@ local function by_name(list, name)
   return n == 1 and found or nil
 end
 
-local function finite(v)
-  return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
-end
-
--- строка или число строкой (год, вариант «5» модель пишет числом) | nil
+-- строка или число строкой (год, вариант «5» модель пишет числом); число, которое строкой стало бы другим, — nil
 local function text_of(v)
   if type(v) == "string" then return str.trim(v) end
-  if finite(v) then return string.format("%.15g", v) end
+  if not terrain.num(v) then return nil end
+  local s = notion_text.number(v)
+  return tonumber(s) == v and s or nil
 end
 
--- Значение свойства по типу: read(value, prop) -> что уйдёт демону, как показать ("" — значение стирается) |
+-- Значение свойства по типу: read(value, prop, offset) -> что уйдёт демону, как показать ("" — значение стирается) |
 -- nil, nil, код отказа, arg. Пустая строка стирает: демон ждёт null (у текста — "", у списка — []).
 local function read_text(v)
   v = text_of(v)
@@ -86,7 +83,8 @@ local function read_number(v)
     -- только десятичная запись: tonumber берёт и "0x10", и "inf", и "nan"
     v = v:match("^[+-]?%d+%.?%d*$") and tonumber(v)
   end
-  if finite(v) then return v, text_of(v) end
+  -- dkjson пишет число через tostring (%.14g): длиннее ушло бы другим числом
+  if terrain.num(v) and tonumber(tostring(v)) == v then return v, text_of(v) end
   return nil, nil, "bad_value"
 end
 
@@ -129,8 +127,10 @@ end
 
 local MONTH_DAYS = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
 
--- "ГГГГ-ММ-ДД" и, если есть, время "T18:30[:00][Z|+03:00]" (пробел вместо T — тоже) -> ISO 8601, есть ли время | nil
-local function moment(v)
+-- "ГГГГ-ММ-ДД" и, если есть, время "T18:30[:00][Z|+03:00]" (пробел вместо T — тоже) -> ISO 8601, есть ли время | nil.
+-- Ко времени без пояса дописывается offset — пояс устройства ("+04:00"): без него Notion и демон считают время UTC;
+-- offset неизвестен — nil
+local function moment(v, offset)
   if type(v) ~= "string" then return nil end
   v = str.trim(v)
   local y, m, d, rest = v:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)(.*)$")
@@ -144,14 +144,16 @@ local function moment(v)
   local sec, zone = tail:match("^:(%d%d)(.*)$")
   if sec and tonumber(sec) > 59 then return nil end
   zone = zone or tail
-  if zone ~= "" and zone ~= "Z" then
+  local added = zone == "" and (offset or "") or ""
+  zone = zone .. added
+  if zone ~= "Z" then
     local zh, zm = zone:match("^[+-](%d%d):(%d%d)$")
     if not zh or tonumber(zh) > 23 or tonumber(zm) > 59 then return nil end
   end
-  return v:sub(1, 10) .. "T" .. rest:sub(2), true
+  return v:sub(1, 10) .. "T" .. rest:sub(2) .. added, true
 end
 
-local function read_date(v)
+local function read_date(v, _, offset)
   if type(v) == "string" then
     if str.trim(v) == "" then return json.null, "" end
     v = { start = v }
@@ -161,11 +163,11 @@ local function read_date(v)
   for k in pairs(v) do
     if k ~= "start" and k ~= "end" then return nil, nil, "bad_value" end
   end
-  local start, timed = moment(v.start)
+  local start, timed = moment(v.start, offset)
   if not start then return nil, nil, "bad_value" end
   local out = { start = start }
   if v["end"] ~= nil and v["end"] ~= "" then
-    local stop, stop_timed = moment(v["end"])
+    local stop, stop_timed = moment(v["end"], offset)
     -- порядок сверяется у дат без времени: у времени с разными поясами строки не сравнить
     if not stop or stop_timed ~= timed or (not timed and stop < start) then return nil, nil, "bad_value" end
     out["end"] = stop
@@ -251,11 +253,12 @@ local function string_or_nil(v)
   if type(v) == "string" and v:find("%S") then return v end
 end
 
--- поле write ответа (llm.parse, как есть) -> { {op, base, page, props, text}… } (≤ MAX), сколько сверх отброшено.
--- Мусор и чужие действия — мимо; из намерения берутся только эти поля. Один объект вместо списка — список из него
+-- поле write ответа (llm.parse, как есть) -> { {op, base, page, props, text}… } (≤ MAX), сколько сверх MAX отброшено,
+-- сколько отброшено чужих действий (do не из OPS: дневник так не умеет, и об этом надо сказать). Мусор — не объекты и
+-- пустые объекты — мимо; из намерения берутся только эти поля. Один объект вместо списка — список из него
 function intent.list(raw)
-  local out, extra = {}, 0
-  if type(raw) ~= "table" then return out, extra end
+  local out, extra, unknown = {}, 0, 0
+  if type(raw) ~= "table" then return out, extra, unknown end
   if raw["do"] ~= nil then raw = { raw } end
   -- maxn, не ipairs: null в списке — дырка таблицы, за ней могут быть ещё действия
   for i = 1, table.maxn(raw) do
@@ -267,9 +270,11 @@ function intent.list(raw)
       else
         extra = extra + 1
       end
+    elseif type(one) == "table" and next(one) ~= nil then
+      unknown = unknown + 1
     end
   end
-  return out, extra
+  return out, extra, unknown
 end
 
 -- страница по названию: в базе base, а без неё — среди всех -> page | nil, "none" | "many", подошедшие
@@ -284,7 +289,7 @@ end
 
 -- свойства намерения по схеме базы -> { имя -> значение }, changes | nil, отказ (refuse — из intent.check).
 -- creating — новая страница: стирать в ней нечего, а null лишил бы её статуса по умолчанию — пустые не уходят
-local function read_props(given, base, creating, refuse)
+local function read_props(given, base, creating, offset, refuse)
   local props, names = properties(base)
   local asked = {}
   for name in pairs(given or {}) do asked[#asked + 1] = tostring(name) end
@@ -297,7 +302,7 @@ local function read_props(given, base, creating, refuse)
     if not kind then return refuse("bad_type", name, name) end
     -- одно поле двумя ключами («Статус» и «статус»): какое из значений верное, неизвестно
     if values[name] ~= nil then return refuse("bad_value", name, name) end
-    local value, shown, code, arg = kind.read(given[word], props[name])
+    local value, shown, code, arg = kind.read(given[word], props[name], offset)
     if shown == nil then return refuse(code, name, arg or name) end
     if not (creating and shown == "") then
       values[name] = value
@@ -307,13 +312,14 @@ local function read_props(given, base, creating, refuse)
   return values, changes
 end
 
--- намерение (intent.list) по схеме баз и страницам -> план | nil, отказ.
+-- намерение (intent.list) по схеме баз и страницам -> план | nil, отказ. offset — пояс устройства строкой "+04:00" для
+-- времени без пояса; nil — такое время не принимается (bad_value).
 -- план: op — операция демона, slug и base — база (у страницы вне баз — nil), page — название страницы, page_id, version,
 -- body_version (у create — nil), properties и changes = { {name, shown}… } (у append — нет свойств, changes пуст), text.
 -- отказ: { code, op, base, page, prop, arg }; op — действие модели, base и page — найденные, иначе словами модели; code:
 -- no_base (arg — "none" | "many"), no_page, many_pages (arg — список «база · название»), no_prop, bad_type, bad_value
 -- (arg — поле), unknown_option (prop — поле, arg — список вариантов), no_title, empty, bad_op
-function intent.check(one, bases, pages)
+function intent.check(one, bases, pages, offset)
   local op = OPS[one.op]
   local base_title, page_title = one.base, one.page
   local function refuse(code, prop, arg)
@@ -356,7 +362,7 @@ function intent.check(one, bases, pages)
   if op == "append_body" then
     if text == "" then return refuse("empty") end
   else
-    values, changes = read_props(one.props, base, op == "create_page", refuse)
+    values, changes = read_props(one.props, base, op == "create_page", offset, refuse)
     if not values then return nil, changes end
     if op == "create_page" then
       local props, names = properties(base)
