@@ -294,38 +294,44 @@ function T.test_second_page_waits_while_answer_busy()
   t.eq(d.inflight, 0)
 end
 
--- идёт запись в Notion: раннер отвечает "busy" и ответу (как настоящий, riddle.worker)
-local function write_running(d)
-  local start = d.runner.start
-  d.runner.start = function(self, kind, ...)
-    if self:busy() == "write" then return nil, "busy" end
-    return start(self, kind, ...)
+-- идёт kind, который ответ не вытесняет: раннер отвечает "busy" (как настоящий, riddle.worker)
+local function held_by(d, kind)
+  local start, held = d.runner.start, { kind = kind, opts = { on_done = nop } }
+  d.runner.start = function(self, ...)
+    if self.cur == held then return nil, "busy" end
+    return start(self, ...)
   end
-  d.runner.cur = { kind = "write", opts = { on_done = nop } }
+  d.runner.cur = held
 end
 
--- новая страница во время записи: ответ ждёт её конца, а не падает с "busy"
-function T.test_page_during_write_waits_for_it()
+-- страница ждёт конца идущего kind, а не падает с "busy"
+local function page_waits_for(kind)
   local d = diary()
-  write_running(d)
+  held_by(d, kind)
   page_done(d)
   run(Diary.CFG.net_poll_s * 2.5)
-  t.eq(#d.runner.jobs, 0, "запись идёт — ответ ждёт")
-  t.eq(d.runner:busy(), "write", "запись не тронута")
+  t.eq(#d.runner.jobs, 0, kind .. " идёт — ответ ждёт")
+  t.eq(d.runner:busy(), kind, kind .. " не тронут")
   t.eq(#d.revealed, 0, "сбоя на экране нет")
   d.runner.cur = nil
   run(Diary.CFG.net_poll_s + 0.1)
-  t.eq(#d.runner.jobs, 1, "ушла после записи")
+  t.eq(#d.runner.jobs, 1, "ушла после " .. kind)
   t.eq(d.runner.jobs[1].kind, "answer")
   d.runner:done(reply("кто ты", "ответ"))
   run(60)
   t.ok(in_list(d.revealed, "ответ"), table.concat(d.revealed, "; "))
 end
 
+-- запись в Notion
+function T.test_page_during_write_waits_for_it() page_waits_for("write") end
+
+-- чтение страницы карты (readMapPage): карту закрыли, а оно ещё идёт
+function T.test_page_during_another_answer_waits_for_it() page_waits_for("answer") end
+
 -- страницу стёрли, пока она ждала конца записи: её ответ уже не нужен, запись сон не трогает
 function T.test_page_waiting_for_write_is_dropped_by_sleep()
   local d = wired()
-  write_running(d)
+  held_by(d, "write")
   page_done(d)
   d:onSuspend()
   t.eq(d.runner:busy(), "write", "сон запись не убивает")

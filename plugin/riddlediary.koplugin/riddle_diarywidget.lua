@@ -100,6 +100,7 @@ local MapView = require("riddle_mapview")
 local mapjob = require("riddle.mapjob")
 local tray = require("riddle.tray")
 local worker = require("riddle.worker")
+local app = require("riddle.app")
 
 -- Tunables (spike: constants; later: settings).
 local CFG = {
@@ -598,14 +599,8 @@ end
 function Diary:whenFree(fn)
     local kind = self.runner:busy()
     if worker.FOREGROUND[kind] then logger.info("riddle: waiting for the running " .. kind) end
-    local function check()
-        if worker.FOREGROUND[self.runner:busy()] then
-            self:schedule(CFG.net_poll_s, check)
-            return
-        end
-        fn()
-    end
-    check()
+    app.when_idle(function() return worker.FOREGROUND[self.runner:busy()] end,
+        function(s, f) self:schedule(s, f) end, fn, CFG.net_poll_s)
 end
 
 -- background work waits for quiet: the pen up and its page gone (idle_task), no reply appearing, a free runner (a

@@ -403,8 +403,8 @@ function app.llm_caller(d)
   return function(messages, want_json, opts) return chain:call(messages, want_json, opts) end
 end
 
--- блокирующая работа (прогрев DNS) не должна ложиться под движущееся перо: fn сразу, если
--- busy() ложно, иначе повторная проверка через retry_s по schedule(delay, fn)
+-- fn сразу, если busy() ложно, иначе повторная проверка через retry_s по schedule(delay, fn). Ждут так прогрев DNS
+-- (блокирует: не под движущимся пером) и ответ модели (Diary:whenFree: не поверх идущей записи)
 function app.when_idle(busy, schedule, fn, retry_s)
   local function try()
     if busy() then

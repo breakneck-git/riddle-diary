@@ -1,5 +1,5 @@
 -- riddle.trove_socket: строка JSON в unix-сокет демона Trove и строка JSON обратно. Сервер — настоящий сокет в
--- дочернем процессе (tests/unix_server.lua). Исходов у вызова три: таблица, "down", "lost".
+-- дочернем процессе (tests/unix_server.lua). Исходов у вызова четыре: таблица, "too_big", "down", "lost".
 local t = require("t")
 local shim = require("subprocess_shim")
 local server = require("unix_server")
@@ -106,6 +106,24 @@ function T.test_closed_without_line_is_lost()
   local answer, err = call(serve('{"ok":tr'))
   t.eq(answer, nil)
   t.eq(err, "lost")
+end
+
+-- ответ кончается переводом строки, а не обрывом: целый JSON без него — ещё не ответ
+function T.test_whole_json_without_newline_is_lost()
+  local answer, err = call(serve('{"ok":true}'))
+  t.eq(answer, nil)
+  t.eq(err, "lost")
+end
+
+-- предел строки у демона — 1 MiB вместе с \n: ровно столько уходит, на байт больше — отказ ещё до соединения
+-- (сокета по этому пути нет, а исход — не "down")
+function T.test_request_over_the_daemon_limit_is_not_sent()
+  local function request(size) return { text = string.rep("x", size - #'{"text":""}\n') } end
+  local path = server.serve(function(conn) conn:send(json.encode({ size = #conn:line() }) .. "\n") end)
+  t.eq(call(path, request(1048576)).size, 1048576)
+  local answer, err = call("/nonexistent/s", request(1048577), 1)
+  t.eq(answer, nil)
+  t.eq(err, "too_big")
 end
 
 -- демон закрыл соединение, не прочитав запрос: запись в такой сокет не убивает процесс сигналом SIGPIPE

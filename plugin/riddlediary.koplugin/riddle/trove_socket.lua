@@ -40,6 +40,7 @@ local sock = {}
 
 sock.PATH = "/var/tmp/trove-kindle.sock"
 sock.TIMEOUT_S = 120 -- столько ждёт ответа клиент форка (ANSWER_TIMEOUT_S, src/trove/write_access.py)
+sock.MAX_REQUEST = 1048576 -- длиннее строку (вместе с \n) демон не берёт (MAX_REQUEST, src/trove/sync/write_socket.py)
 
 local function monotonic_s()
   local ts = timespec()
@@ -108,11 +109,13 @@ end
 
 -- request — таблица; opts: path, timeout_s (по умолчанию PATH, TIMEOUT_S; срок — на весь вызов).
 -- -> таблица ответа (и отказ демона, { ok = false, code = … }, — тоже ответ) | nil, err:
+--   "too_big" — запрос длиннее MAX_REQUEST, ничего не отправлено;
 --   "down" — соединения нет, ничего не отправлено;
 --   "lost" — запрос мог уйти, полного ответа нет: запись могла состояться
 function sock.call(request, opts)
   opts = opts or {}
   local line = json.encode(request) .. "\n"
+  if #line > sock.MAX_REQUEST then return nil, "too_big" end
   local deadline = monotonic_s() + (opts.timeout_s or sock.TIMEOUT_S)
   local fd = connect(opts.path or sock.PATH)
   if not fd then return nil, "down" end
