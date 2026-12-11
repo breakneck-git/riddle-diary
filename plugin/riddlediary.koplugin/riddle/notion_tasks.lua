@@ -5,6 +5,7 @@
 local bit = require("bit")
 local json = require("dkjson")
 local nt = require("riddle.notion_text")
+local pick_source = require("riddle.tasks").pick_source
 
 local notion_tasks = {}
 notion_tasks.MAX_DEPTH_STEPS = 12
@@ -28,6 +29,7 @@ end
 -- глубина data source: сколько предков до корня. Предок берётся из by_id (результаты поиска), нет —
 -- fetch(kind, id) один раз (ответ, и пустой тоже, запоминается в by_id); недоступный предок (404) засчитан,
 -- дальше — стоп. Не больше MAX_DEPTH_STEPS шагов (защита от цикла).
+-- Предка нет в by_id и спросить некого (fetch = nil) -> nil: глубина неизвестна.
 function notion_tasks.depth(src, by_id, fetch)
   local n, obj = 0, src
   while n < notion_tasks.MAX_DEPTH_STEPS do
@@ -36,7 +38,8 @@ function notion_tasks.depth(src, by_id, fetch)
     n = n + 1
     local next_obj = by_id[id]
     if next_obj == nil then
-      next_obj = fetch and fetch(kind, id) or false
+      if not fetch then return nil end
+      next_obj = fetch(kind, id) or false
       if type(next_obj) ~= "table" then next_obj = false end
       by_id[id] = next_obj
     end
@@ -197,6 +200,61 @@ function notion_tasks.snapshot(d)
     end
   end
   return collections, tasks
+end
+
+-- база, названная словом пишущего или ключом конфига (tasks.pick_source; выбор модели — не здесь) -> id | nil
+function notion_tasks.chosen_id(sources, word, cfg)
+  local named = {}
+  for i, src in ipairs(sources) do named[i] = { id = src.id, title = nt.title(src) } end
+  local chosen = pick_source(named, word, cfg)
+  return chosen and chosen.id or nil
+end
+
+local V = {}
+V.__index = V
+
+-- коллекции и задачи снимка Trove (trove.lua, R:snapshot) — тем, что читает app.tasks_context вместо базы знаний:
+-- V:collections(), V:core("tasks_source"), V:tasks_of(id). own = { word — слово пишущего, cfg — ключ tasks_source,
+-- rules_by_id, pick_id — правила баз (classes.stored) }.
+-- Страницы из корзины отсеиваются здесь: Notion их в ответе запроса базы не отдаёт, а на таких строках стоят
+-- snapshot (проект из корзины увёл бы свои дела в архив) и число items.
+-- Родителя страниц в trove.db нет, в by_id — только базы: глубина известна лишь у лежащих в корне, у прочих — nil
+function notion_tasks.view(snap, own)
+  local rows_by_source, by_id = {}, {}
+  for _, src in ipairs(snap.sources) do
+    by_id[src.id] = src
+    local rows = {}
+    for _, page in ipairs(snap.rows[src.id]) do
+      if not trashed(page) then rows[#rows + 1] = page end
+    end
+    rows_by_source[src.id] = rows
+  end
+  local collections, list = notion_tasks.snapshot({
+    sources = snap.sources,
+    rows_by_source = rows_by_source,
+    by_id = by_id,
+    docs_titles = snap.titles,
+    rules_by_id = own.rules_by_id,
+    chosen_id = notion_tasks.chosen_id(snap.sources, own.word, own.cfg),
+    pick_id = own.pick_id,
+  })
+  local by_collection = {}
+  for _, c in ipairs(collections) do by_collection[c.id] = {} end
+  for _, r in ipairs(list) do table.insert(by_collection[r.collection_id], r) end
+  return setmetatable({ list = collections, by_collection = by_collection, own_core = { tasks_source = own.word } }, V)
+end
+
+-- по id: так их отдаёт снимок
+function V:collections()
+  return self.list
+end
+
+function V:tasks_of(collection_id)
+  return self.by_collection[collection_id] or {}
+end
+
+function V:core(k)
+  return self.own_core[k]
 end
 
 -- свойства, которые видит классификация; без status/select/checkbox база не классифицируется

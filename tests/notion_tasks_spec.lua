@@ -116,6 +116,14 @@ function T.test_depth_stops_on_404()
   t.eq(#calls, 1, "404 тоже запоминается")
 end
 
+-- без fetch спросить о предке некого: глубина неизвестна, а не «сколько успели насчитать»
+function T.test_depth_unknown_parent_without_fetch_is_nil()
+  t.eq(nk.depth(ds("X", "А", in_page("P")), {}), nil)
+  t.eq(nk.depth(ds("X", "А", in_page("P")), { P = page("P", "Раздел", in_page("Q")) }), nil, "неизвестен дальний предок")
+  t.eq(nk.depth(ds("R", "Корневая", WS), {}), 0)
+  t.eq(nk.depth(ds("X", "А", in_page("P")), { P = page("P", "Раздел", WS) }), 1, "все предки известны")
+end
+
 function T.test_depth_cycle_is_capped()
   local objs = by_id({ page("A", "А", in_page("B")), page("B", "Б", in_page("A")) })
   local fetch = counting_fetch()

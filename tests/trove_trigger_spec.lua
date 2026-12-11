@@ -1,0 +1,249 @@
+-- main.lua с флагом trove_read: старый синк не запускается, базы классифицируются при смене их схемы. Плагин — на
+-- стенде plugin_stand; trove.db (копия фикстуры), knowledge.sqlite3 и правила (riddle.classes) — настоящие.
+require("sqlite_shim")
+local t = require("t")
+local sqlite = require("lua-ljsqlite3/init")
+local stand = require("plugin_stand")
+local classes = require("riddle.classes")
+local knowledge = require("riddle.knowledge")
+local trove = require("riddle.trove")
+
+local FLAG = "/mnt/us/riddle/trove_read"
+local TASKS = "00000000-0001-4000-8000-000000000002"
+local RES = { rules_by_id = { [TASKS] = { tasks = true, project = "Project" } }, pick_id = TASKS }
+local DROP_STORE_OPTION = "UPDATE data_sources SET schema_json = " ..
+  "json_remove(schema_json, '$.properties.Store.select.options[1]') WHERE collection = 'shopping'"
+
+local count = stand.count
+local temps = {}
+
+local function temp()
+  local path = os.tmpname()
+  temps[#temps + 1] = path
+  return path
+end
+
+local function exec(path, sql)
+  local conn = sqlite.open(path, "rw")
+  conn:exec(sql)
+  conn:close()
+end
+
+-- плагин с флагом; trove.db — своя копия (sql — правка до запуска), базы знаний ещё нет
+local function flagged(env, sql)
+  trove.PATH, knowledge.PATH = temp(), temp()
+  os.remove(knowledge.PATH)
+  local from, to = assert(io.open("tests/fixtures/trove/trove.db", "rb")), assert(io.open(trove.PATH, "wb"))
+  to:write(from:read("*a"))
+  from:close(); to:close()
+  if sql then exec(trove.PATH, sql) end
+  env.real_store = true
+  env.now = env.now or 1000
+  env.files = env.files or { [FLAG] = "" }
+  return stand.load_plugin(env)
+end
+
+-- простой виджета через s секунд
+local function idle(p, s, cut)
+  p.env.now = p.env.now + s
+  p.widgets[1].on_idle(cut)
+end
+
+local function meta(k)
+  local K = knowledge.open(knowledge.PATH)
+  local v = K:meta(k)
+  K:close()
+  return v
+end
+
+local function kinds(p)
+  local out = {}
+  for i, job in ipairs(p.runner.jobs) do out[i] = job.kind end
+  return table.concat(out, " ")
+end
+
+local T = {}
+
+function T.test_flag_stops_old_sync()
+  local p = flagged{ token = "tok" }
+  p.plugin:openDiary()
+  p.runner:done({ res = RES, logs = {}, ms = 5 })
+  idle(p, 61)
+  idle(p, 1, true)
+  p.plugin:onSuspend()
+  t.eq(kinds(p), "classify", "ни одного sync: открытие, простой, простой после пера, сон")
+  t.eq(count(p.LOG, "sync start"), 0)
+end
+
+function T.test_without_flag_only_old_sync()
+  local p = flagged{ token = "tok", files = {} }
+  p.plugin:openDiary()
+  t.eq(kinds(p), "sync")
+  p.runner:done({ seen = 0 })
+  idle(p, 61)
+  p.runner.cur = nil
+  p.plugin:onSuspend()
+  t.eq(kinds(p), "sync sync sync")
+end
+
+-- контроллер, синк и классификация не расходятся: флаг читается один раз за жизнь процесса
+function T.test_flag_is_read_once_per_process()
+  local p = flagged{ token = "tok", files = {} }
+  p.plugin:openDiary()
+  p.runner:done({ seen = 0 })
+  p.env.files[FLAG] = ""
+  p.plugin:onSuspend()
+  t.eq(kinds(p), "sync sync")
+end
+
+-- токен Notion классификации не нужен: схемы — из trove.db
+function T.test_classify_starts_on_changed_schema_only()
+  local p = flagged{ token = nil }
+  p.plugin:openDiary()
+  t.eq(kinds(p), "classify")
+  t.eq(count(p.LOG, "riddle: classify start (open)"), 1, table.concat(p.LOG, "\n"))
+  p.runner:done({ res = RES, logs = {}, ms = 5 })
+  idle(p, 61)
+  t.eq(#p.runner.jobs, 1, "схемы те же")
+  exec(trove.PATH, "UPDATE pages SET last_edited_time = 'later'; UPDATE data_sources SET title = 'x'")
+  idle(p, 61)
+  t.eq(#p.runner.jobs, 1, "правка страниц схему не меняет")
+  exec(trove.PATH, DROP_STORE_OPTION)
+  idle(p, 59)
+  t.eq(#p.runner.jobs, 1, "не чаще раза в минуту")
+  idle(p, 1)
+  t.eq(kinds(p), "classify classify")
+  t.eq(count(p.LOG, "riddle: classify start (idle)"), 1, table.concat(p.LOG, "\n"))
+end
+
+-- базу закрыли в Notion (403/404) — набор схем другой
+function T.test_classify_starts_when_a_database_is_refused()
+  for _, http in ipairs({ 403, 404 }) do
+    local p = flagged{}
+    p.plugin:openDiary()
+    p.runner:done({ res = RES, logs = {}, ms = 5 })
+    exec(trove.PATH, "UPDATE sync_state SET attempt_http = " .. http .. " WHERE collection = 'shopping'")
+    idle(p, 61)
+    t.eq(kinds(p), "classify classify", http)
+  end
+end
+
+function T.test_classify_result_saved_by_parent()
+  local p = flagged{}
+  p.plugin:openDiary()
+  t.eq(meta("cls_hash"), nil, "до ответа хэша нет")
+  p.runner:done({ res = RES, logs = { "riddle: llm host -> 200" }, ms = 812 })
+  t.ok(meta("cls_hash"))
+  local K = knowledge.open(knowledge.PATH)
+  local rules, pick = classes.stored(K)
+  K:close()
+  t.eq(rules[TASKS].project, "Project"); t.eq(pick, TASKS)
+  local log = table.concat(p.LOG, "\n")
+  t.eq(count(p.LOG, "riddle: llm host -> 200"), 1, log)
+  t.eq(count(p.LOG, "riddle: classify ok candidates=1 pick=yes in 812 ms"), 1, log)
+  for _, w in ipairs({ "Tasks", "Shopping", "Project", TASKS }) do t.ok(not log:find(w, 1, true), "в логе: " .. w) end
+end
+
+-- сбой (модель не ответила, дочерний упал или вышел срок): прежних правил не трогаем, повтор — через 6 часов
+function T.test_classify_failure_is_deferred()
+  for _, c in ipairs({ { payload = { logs = {}, ms = 9 } }, { err = "timeout" } }) do
+    local p = flagged{}
+    p.plugin:openDiary()
+    p.runner:done(c.payload, c.err)
+    t.eq(meta("cls_hash"), nil)
+    t.ok(meta("cls_fail"), "метка сбоя")
+    t.eq(count(p.LOG, "riddle: classify fail "), 1, table.concat(p.LOG, "\n"))
+    idle(p, 61)
+    t.eq(#p.runner.jobs, 1, "не раньше срока")
+  end
+end
+
+-- ответ вытеснил классификацию: это не сбой модели, спросить снова при следующем простое
+function T.test_preempted_classify_is_asked_again()
+  local p = flagged{}
+  p.plugin:openDiary()
+  p.runner:done(nil, "cancelled")
+  t.eq(meta("cls_fail"), nil)
+  idle(p, 61)
+  t.eq(kinds(p), "classify classify")
+end
+
+-- занятый раннер проверку не тратит: освободился — она идёт сразу
+function T.test_busy_runner_is_not_asked()
+  local p = flagged{}
+  p.runner.cur = { kind = "answer" }
+  p.plugin:openDiary()
+  t.eq(#p.runner.jobs, 0)
+  p.runner.cur = nil
+  idle(p, 1)
+  t.eq(kinds(p), "classify")
+end
+
+-- правила записать не удалось: ответ потерян, но модель не спрашиваем заново каждую минуту
+function T.test_failed_save_does_not_ask_every_minute()
+  local p = flagged{}
+  p.plugin:openDiary()
+  local real = classes.save
+  classes.save = function() error("ljsqlite3[full] database or disk is full", 0) end
+  local ok, err = pcall(p.runner.done, p.runner, { res = RES, logs = {}, ms = 5 })
+  classes.save = real
+  t.ok(ok, tostring(err))
+  t.eq(count(p.LOG, "riddle: classify not saved"), 1, table.concat(p.LOG, "\n"))
+  idle(p, 61)
+  t.eq(#p.runner.jobs, 1)
+  idle(p, 6 * 3600)
+  t.eq(#p.runner.jobs, 2, "через 6 часов — снова")
+end
+
+-- классифицировать нечего — базы знаний не заводим
+function T.test_nothing_to_classify_creates_no_store()
+  local p = flagged({}, "UPDATE sync_state SET attempt_http = 403")
+  p.plugin:openDiary()
+  t.eq(#p.runner.jobs, 0)
+  t.eq(io.open(knowledge.PATH), nil)
+end
+
+function T.test_absent_trove_database_is_quiet()
+  local p = flagged{ token = "tok" }
+  os.remove(trove.PATH)
+  p.plugin:openDiary()
+  t.ok(p.widgets[1], "дневник открылся")
+  t.eq(#p.runner.jobs, 0, "и старый синк не подменяет")
+  t.eq(count(p.LOG, "riddle: classify check failed"), 1, table.concat(p.LOG, "\n"))
+end
+
+-- дочерний: цепочка моделей из конфига, ответ разобран, логи замаскированы; в базу он не пишет
+function T.test_child_asks_the_chain_and_writes_nothing()
+  local p = flagged{}
+  p.plugin:openDiary()
+  t.eq(#p.runner.jobs, 1, "задание есть")
+  local real_app, call = package.loaded["riddle.app"], nil
+  package.loaded["riddle.app"] = { chain = function()
+    return {
+      mask = function(s) return (s:gsub("KEY", "***")) end,
+      remote_fn = function(_, messages, want_json, opts)
+        call = { messages = messages, want_json = want_json, opts = opts }
+        return function()
+          return { result = { text = '{"collections":[{"c":"c2","tasks":true}],"pick":"c2"}' }, logs = { "llm KEY" } }
+        end
+      end,
+    }
+  end }
+  local ok, out = pcall(p.runner.jobs[1].fn)
+  package.loaded["riddle.app"] = real_app
+  t.ok(ok, tostring(out))
+  t.eq(out.res.pick_id, TASKS)
+  t.eq(out.logs[1], "llm ***")
+  t.eq(type(out.ms), "number")
+  t.eq(call.want_json, false); t.eq(call.opts.max_tokens, 1500); t.eq(call.opts.temperature, 0)
+  local sent = call.messages[2].content
+  t.ok(sent:find('"title":"Shopping","items":4', 1, true), "строка из корзины сосчитана: " .. sent)
+  t.ok(not sent:find("Milk", 1, true), "строк в запросе нет")
+  t.eq(meta("cls_hash"), nil)
+end
+
+local paths = { trove.PATH, knowledge.PATH }
+local ok, err = pcall(t.run, T)
+trove.PATH, knowledge.PATH = paths[1], paths[2]
+for _, p in ipairs(temps) do os.remove(p) end
+if not ok then error(err, 0) end

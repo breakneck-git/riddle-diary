@@ -17,21 +17,17 @@
 -- перечитывается не чаще раза в GAP_RETRY_S, пока пропуск есть; тело без пропуска метку снимает.
 -- Удачный прогон перед last_ok пишет снимок общего формата задач (коллекции и задачи, notion_tasks.lua);
 -- сбой снимка — ошибка прогона, last_ok и прежний снимок не трогаются.
--- Правила толкования баз даёт классификация моделью (classify.lua, d.classify) — только когда хэш схем баз
--- (meta "cls_hash") изменился; правила — "cls:<id>", выбор модели — "cls_pick". Сбой классификации (нет
--- ответа, мусор, ошибка, нет d.classify) — прежние правила, хэш не пишется; метка "cls_fail" = "<хэш> <начало
--- прогона>": та же схема повторяется не чаще раза в CLS_RETRY_S, новая — сразу; удача метку стирает.
--- Правила, pick, хэш и снятие метки пишутся одной транзакцией.
+-- Правила толкования баз даёт классификация моделью (d.classify) — когда и что пишется, решает classes.lua;
+-- нет d.classify — сбой классификации.
 -- Вытеснение ответом убивает дочерний посреди вызова — до записи правил, снимка и last_ok: остаётся прежнее.
 -- В лог — только числа и причина сбоя (без названий и текстов).
 local json = require("dkjson")
-local classify = require("riddle.classify")
+local classes = require("riddle.classes")
 local knowledge = require("riddle.knowledge")
 local nt = require("riddle.notion_text")
 local notion = require("riddle.notion")
 local notion_tasks = require("riddle.notion_tasks")
 local str = require("riddle.str")
-local tasks = require("riddle.tasks")
 
 local sync = {}
 sync.STALE_S = 3600
@@ -40,9 +36,7 @@ sync.LAST_PATH = "/mnt/us/riddle/sync_last" -- итог последнего п�
 sync.RECENT_S = 120
 sync.MAX_FAILS = 3 -- подряд неполных тел при том же edited: дальше страница не читается до правки
 sync.GAP_RETRY_S = 6 * 3600 -- страница с пропуском (источник synced_block не расшарен) — не чаще раза в 6 ч
-sync.CLS_RETRY_S = 6 * 3600 -- сбой классификации той же схемы — повтор не чаще раза в 6 ч
-sync.MAX_LLM_LOGS = 20 -- строк лога цепочки в payload дочернего (потолок worker.MAX_PAYLOAD)
-sync.MAX_LLM_LOG_CHARS = 300
+sync.CLS_RETRY_S = classes.RETRY_S
 
 -- дни от 1970-01-01 до даты (григорианский календарь)
 local function days_from_civil(y, m, d)
@@ -130,80 +124,28 @@ local function collect(client, K)
   return docs, sources, rows_by_source, by_id
 end
 
--- правила прошлой удачной классификации из meta -> rules_by_id, pick_id
-local function stored_rules(K)
-  local rules_by_id = {}
-  for id, v in pairs(K:meta_prefix("cls:")) do
-    local ok, r = pcall(json.decode, v)
-    if ok and type(r) == "table" then rules_by_id[id] = r end
-  end
-  return rules_by_id, K:meta("cls_pick")
-end
-
--- правила баз: хэш схем совпал — из meta (skip); иначе d.classify -> удача — в meta (ok), сбой — прежние (fail);
--- баз со status/select/checkbox нет — правил нет, stats.classify = nil; сбой той же схемы был меньше
--- CLS_RETRY_S назад — прежние правила без вызова (skip, stats.classify_deferred).
--- stats.classify, stats.llm_logs (≤ MAX_LLM_LOGS строк, уже через mask цепочки), stats.classify_ms
+-- правила баз (classes.lua): по схемам, если пора, спросить d.classify и записать итог -> rules_by_id, pick_id.
+-- В stats — classify ("ok" | "skip" | "fail"; классифицировать нечего — nil, ни строки лога), classify_deferred
+-- (недавний сбой тех же схем), classify_ms, llm_logs
 local function rules_for(d, K, stats, sources, rows_by_source, by_id, fetch, start)
-  local schemas = {}
-  for _, src in ipairs(sources) do
-    local sch = notion_tasks.schema(src)
-    if sch then
-      schemas[#schemas + 1] = { id = src.id, title = nt.title(src), items = #(rows_by_source[src.id] or {}),
-        depth = notion_tasks.depth(src, by_id, fetch), props = sch.props }
-    end
+  local schemas = classes.schemas(sources, function(id) return #(rows_by_source[id] or {}) end,
+    function(src) return notion_tasks.depth(src, by_id, fetch) end)
+  local state, hash = classes.state(K, schemas, start)
+  if state == "none" then return {}, nil end
+  if state == "due" then
+    local res
+    if d.classify then res, stats.llm_logs, stats.classify_ms = classes.ask(d.classify, schemas, d.clock) end
+    classes.save(K, hash, res, start)
+    stats.classify = res and "ok" or "fail"
+  else
+    stats.classify, stats.classify_deferred = "skip", state == "deferred" or nil
   end
-  if #schemas == 0 then return {}, nil end -- классифицировать нечего: ни вызова, ни строки лога
-  table.sort(schemas, function(a, b) return a.id < b.id end)
-  local hash = notion_tasks.schema_hash(schemas)
-  if K:meta("cls_hash") == hash then
-    stats.classify = "skip"
-    return stored_rules(K)
-  end
-  local fail_hash, fail_at = (K:meta("cls_fail") or ""):match("^(%S+) (%d+)$")
-  local since = fail_at and start - tonumber(fail_at)
-  -- метка из будущего (часы ушли назад) — не откладывать: иначе ожидание растёт на величину отскока
-  if fail_hash == hash and since >= 0 and since < sync.CLS_RETRY_S then
-    stats.classify, stats.classify_deferred = "skip", true
-    return stored_rules(K)
-  end
-  local res
-  if d.classify then
-    local t0 = d.clock()
-    -- ошибка цепочки — сбой классификации, не прогона: иначе синхронизация вставала бы навсегда
-    local ok, text, _, logs = pcall(d.classify, classify.messages(schemas))
-    if not ok then text, logs = nil, nil end
-    stats.classify_ms = math.floor((d.clock() - t0) * 1000 + 0.5)
-    for _, line in ipairs(type(logs) == "table" and logs or {}) do
-      if #stats.llm_logs >= sync.MAX_LLM_LOGS then break end
-      stats.llm_logs[#stats.llm_logs + 1] = tostring(line):sub(1, sync.MAX_LLM_LOG_CHARS)
-    end
-    res = classify.parse(text, schemas)
-  end
-  if not res then
-    K:set_meta("cls_fail", hash .. " " .. start)
-    stats.classify = "fail"
-    return stored_rules(K)
-  end
-  K:tx(function()
-    for id, r in pairs(res.rules_by_id) do K:set_meta("cls:" .. id, json.encode(r)) end
-    for id in pairs(K:meta_prefix("cls:")) do
-      if not res.rules_by_id[id] then K:delete_meta("cls:" .. id) end
-    end
-    if res.pick_id then K:set_meta("cls_pick", res.pick_id) else K:delete_meta("cls_pick") end
-    K:delete_meta("cls_fail")
-    K:set_meta("cls_hash", hash)
-  end)
-  stats.classify = "ok"
-  return res.rules_by_id, res.pick_id
+  return classes.stored(K)
 end
 
 -- снимок общего формата задач (notion_tasks): все базы — коллекции, задачи — строки кандидатов
 -- классификации и выбранной словом пользователя или конфигом базы. Предок вне поиска — GET (глубина).
 local function put_tasks(d, K, stats, sources, rows_by_source, by_id, titles, start)
-  local named = {}
-  for _, src in ipairs(sources) do named[#named + 1] = { id = src.id, title = nt.title(src) } end
-  local chosen, why = tasks.pick_source(named, K:core("tasks_source"), d.tasks_source)
   local client = d.client
   local fetch = client.get and function(kind, id) return client:get(kind, id) end
   local rules_by_id, pick_id = rules_for(d, K, stats, sources, rows_by_source, by_id, fetch, start)
@@ -219,7 +161,7 @@ local function put_tasks(d, K, stats, sources, rows_by_source, by_id, titles, st
     by_id = by_id,
     docs_titles = titles,
     rules_by_id = rules_by_id,
-    chosen_id = (why == "user" or why == "config") and chosen.id or nil,
+    chosen_id = notion_tasks.chosen_id(sources, K:core("tasks_source"), d.tasks_source),
     pick_id = stats.pick and pick_id or nil,
     fetch = fetch,
   })
@@ -306,12 +248,7 @@ local function pass(d, K, stats, start)
   return true
 end
 
--- строка лога классификации: только исход и числа
-function sync.classify_line(stats)
-  return string.format("riddle: classify %s candidates=%d pick=%s in %d ms%s", tostring(stats.classify),
-    tonumber(stats.candidates) or 0, stats.pick and "yes" or "no", tonumber(stats.classify_ms) or 0,
-    stats.classify_deferred and " deferred" or "")
-end
+sync.classify_line = classes.line
 
 -- d = { client, store_path, wall, clock, log?, tasks_source? (ключ конфига),
 --       classify? = fn(messages) -> text | nil, err, logs }

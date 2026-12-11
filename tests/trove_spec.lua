@@ -10,6 +10,8 @@ local knowledge = require("riddle.knowledge")
 local nt = require("riddle.notion_text")
 local trove = require("riddle.trove")
 local docs = require("riddle.notion_docs")
+local notion_tasks = require("riddle.notion_tasks")
+local sync = require("riddle.sync")
 
 ffi.cdef("int getpid(void);")
 
@@ -19,6 +21,11 @@ local TEA = "00000000-0003-4000-8000-000000000003"
 local TEA_TWIN = "00000000-0003-4000-8000-000000000004"
 local SHOPPING = "00000000-0001-4000-8000-000000000001"
 local IDEAS = "00000000-0006-4000-8000-000000000001"
+local TASKS = "00000000-0001-4000-8000-000000000002"
+local PROJECTS = "00000000-0001-4000-8000-000000000003"
+local PLUMBER = "00000000-0004-4000-8000-000000000001" -- проект Flat
+local PACK = "00000000-0004-4000-8000-000000000002" -- проект Trip
+local TRIP = "00000000-0005-4000-8000-000000000001"
 
 local T = {}
 local temps = {}
@@ -344,6 +351,144 @@ function T.test_refused_open_closes_connection()
     t.ok(ok and R == nil, "сценарий: отказ")
     t.eq(#conns, 1)
     t.ok(conns[1]._closed, "соединение закрыто")
+  end
+end
+
+-- дела: notion_tasks.view против прежнего пути -----------------------------------------------------------------
+
+-- правила классификации фикстуры
+local RULES = {
+  [TASKS] = { tasks = true, project = "Project", due = "Due" },
+  [PROJECTS] = { tasks = false, archive_checkbox = "Archived" },
+}
+
+-- прежний путь целиком: синхронизация тех же страниц с теми же правилами и словом. Страниц корзины (in_trash в
+-- pages.json и страница gone) Notion не отдаёт ни поиском, ни запросом базы
+local function old_tasks(own, gone)
+  local all = json.decode(slurp(FIX .. "pages.json"))
+  local function live(list)
+    local out = {}
+    for _, p in ipairs(list) do
+      if not p.in_trash and p.id ~= gone then out[#out + 1] = p end
+    end
+    return out
+  end
+  local found = live(all.loose)
+  for _, src in ipairs(all.sources) do
+    found[#found + 1] = src
+    for _, p in ipairs(live(all.rows[src.id])) do found[#found + 1] = p end
+  end
+  local path = temp()
+  local K = knowledge.open(path)
+  K:set_core("tasks_source", own.word)
+  for id, r in pairs(own.rules_by_id) do K:set_meta("cls:" .. id, json.encode(r)) end
+  if own.pick_id then K:set_meta("cls_pick", own.pick_id) end
+  K:close()
+  local stats = sync.run({ store_path = path, wall = function() return 1000 end, clock = function() return 0 end,
+    tasks_source = own.cfg, client = {
+      search_all = function() return found end,
+      query_all = function(_, id) return live(all.rows[id]) end,
+      blocks_text = function() return "" end,
+    } })
+  t.eq(stats.err, nil, "сценарий: прежний путь прошёл")
+  return knowledge.open(path)
+end
+
+-- коллекции и их задачи строкой; depth — отдельным тестом: у путей она разная намеренно
+local function flat_tasks(store)
+  local out = {}
+  local function line(rec, names)
+    local parts = {}
+    for i, name in ipairs(names) do parts[i] = name .. "=" .. tostring(rec[name]) end
+    out[#out + 1] = table.concat(parts, " ")
+  end
+  for _, c in ipairs(store:collections()) do
+    line(c, { "id", "title", "source", "items", "task_candidate", "native_tasks", "model_pick" })
+    for _, r in ipairs(store:tasks_of(c.id)) do
+      line(r, { "id", "collection_id", "title", "open", "archived", "project", "due", "edited" })
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+local function task(V, id)
+  for _, r in ipairs(V:tasks_of(TASKS)) do
+    if r.id == id then return r end
+  end
+end
+
+function T.test_tasks_view_equals_old_snapshot()
+  for name, own in pairs({
+    ["правила и выбор модели"] = { rules_by_id = RULES, pick_id = TASKS },
+    ["слово пишущего"] = { rules_by_id = RULES, word = "shopping" },
+    ["слово сильнее конфига"] = { rules_by_id = {}, word = "Projects", cfg = "Shopping" },
+    ["конфиг"] = { rules_by_id = {}, cfg = "tasks" },
+    ["ни правил, ни слова"] = { rules_by_id = {} },
+  }) do
+    local K = old_tasks(own)
+    local V = notion_tasks.view(snap(FIX .. "trove.db"), own)
+    t.eq(flat_tasks(V), flat_tasks(K), name)
+    t.eq(V:core("tasks_source"), K:core("tasks_source"), name)
+    K:close()
+  end
+end
+
+-- родителя страниц в trove.db нет: глубина базы внутри страницы неизвестна, даже если страница в снимке есть
+function T.test_tasks_view_depth_is_known_only_at_the_root()
+  local depth = {}
+  for _, c in ipairs(notion_tasks.view(snap(FIX .. "trove.db"), { rules_by_id = {} }):collections()) do
+    depth[c.id] = c.depth
+  end
+  t.eq(depth[PROJECTS], 0)
+  t.eq(depth[SHOPPING], nil)
+  t.eq(depth[TASKS], nil)
+end
+
+-- строка из корзины не дело и в items не входит
+function T.test_gone_row_is_neither_a_task_nor_counted()
+  local V = notion_tasks.view(snap(changed(FIX .. "trove.db",
+    "UPDATE pages SET gone_at = '2026-12-02' WHERE id = '" .. PLUMBER .. "'")), { rules_by_id = RULES })
+  t.eq(task(V, PLUMBER), nil)
+  t.eq(#V:tasks_of(TASKS), 2)
+  for _, c in ipairs(V:collections()) do
+    if c.id == TASKS then t.eq(c.items, 2) end
+    if c.id == SHOPPING then t.eq(c.items, 4, "Old soap — в корзине и в самой фикстуре") end
+  end
+end
+
+-- проект в корзине: дело остаётся, без названия проекта — как на прежнем пути
+function T.test_task_of_a_gone_project_stays()
+  local own = { rules_by_id = RULES }
+  local V = notion_tasks.view(snap(changed(FIX .. "trove.db",
+    "UPDATE pages SET gone_at = '2026-12-02' WHERE id = '" .. TRIP .. "'")), own)
+  local K = old_tasks(own, TRIP)
+  t.eq(flat_tasks(V), flat_tasks(K))
+  K:close()
+  local r = task(V, PACK)
+  t.eq(r.archived, false); t.eq(r.open, true); t.eq(r.project, nil)
+end
+
+-- проект, отмеченный архивом по правилу своей базы, уводит дела в архив
+function T.test_task_of_an_archived_project_is_archived()
+  local V = notion_tasks.view(snap(changed(FIX .. "trove.db",
+    "UPDATE pages SET props_json = json_set(props_json, '$.pArc.checkbox', json('true')) WHERE id = '" .. TRIP .. "'")),
+    { rules_by_id = RULES })
+  t.eq(task(V, PACK).archived, true)
+  t.eq(task(V, PACK).project, "Trip")
+  t.eq(task(V, PLUMBER).archived, false)
+end
+
+-- база проектов закрыта в Notion: её нет среди коллекций, дела остались без названий проектов
+function T.test_tasks_outlive_a_refused_projects_database()
+  for _, http in ipairs({ 403, 404 }) do
+    local V = notion_tasks.view(snap(changed(FIX .. "trove.db",
+      "UPDATE sync_state SET attempt_http = " .. http .. " WHERE collection = 'projects'")), { rules_by_id = RULES })
+    t.eq(#V:collections(), 2, http)
+    for _, c in ipairs(V:collections()) do t.ok(c.id ~= PROJECTS, http) end
+    t.eq(#V:tasks_of(TASKS), 3, http)
+    for _, r in ipairs(V:tasks_of(TASKS)) do
+      t.eq(r.project, nil, http); t.eq(r.archived, false, http)
+    end
   end
 end
 

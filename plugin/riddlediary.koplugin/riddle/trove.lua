@@ -137,4 +137,14 @@ function R:snapshot()
   return snap
 end
 
+-- снимок базы по пути (nil — trove.PATH): открыть, прочитать, закрыть. Любой сбой — error одной строкой
+function trove.read(path)
+  local reader, err = trove.open(path or trove.PATH)
+  if not reader then error(err, 0) end
+  local ok, snap = pcall(reader.snapshot, reader)
+  reader:close()
+  if not ok then error(snap, 0) end
+  return snap
+end
+
 return trove

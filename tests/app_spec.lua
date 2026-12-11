@@ -1207,20 +1207,26 @@ local function trove_copy(sql)
   return path
 end
 
--- токен Notion не нужен; knowledge.sqlite3 без него не открывается
+-- токен Notion не нужен ни знанию, ни делам; базы знаний (слово пишущего и правила) ещё нет — чтение её не заводит
 function T.test_knowledge_from_trove()
   local env = make({ gemini_key = "km" })
+  local absent = os.tmpname()
+  os.remove(absent)
   env.deps.trove, env.deps.trove_path = true, "tests/fixtures/trove/trove_bodies.db"
-  env.deps.knowledge_path = "/nonexistent/dir/knowledge.sqlite3"
+  env.deps.knowledge_path = absent
   env.logs = {}
   local secs, mode, recent, tasks_ctx = app.knowledge_text(env.deps)()
   t.eq(mode, "small")
-  t.eq(recent, nil); t.eq(tasks_ctx, nil, "без токена задач нет, как и прежде")
+  t.eq(recent, nil)
   t.eq(#secs, 4, "три базы и страницы вне баз")
   t.eq(secs[2].title, "Shopping")
   t.eq(secs[4].docs[1].text, "Ideas\n\n- paint the door\n\n- buy a lamp\n")
-  t.eq(#env.logs, 1, table.concat(env.logs, "\n"))
+  t.eq(tasks_ctx and #tasks_ctx.titles, 3, "книги дел на выбор — из trove.db")
+  t.eq(tasks_ctx.collection, nil, "ни правил, ни слова — книга не выбрана")
+  t.eq(io.open(absent), nil, "пустая база знаний не создана")
+  t.eq(#env.logs, 2, table.concat(env.logs, "\n"))
   t.ok(env.logs[1]:match("^riddle: knowledge small chars=%d+ via=trove$"), env.logs[1])
+  t.eq(env.logs[2], "riddle: tasks open=0 shown=0 via=none")
 end
 
 function T.test_knowledge_from_trove_recent_above_threshold()
@@ -1238,23 +1244,63 @@ function T.test_knowledge_from_trove_recent_above_threshold()
   t.ok(l and l:match("chars=%d+ of %d+ via=trove$"), table.concat(env.logs, "\n"))
 end
 
--- задачи с флагом — по-прежнему из knowledge.sqlite3; его сбой знание из trove.db не гасит
-function T.test_trove_keeps_tasks_from_knowledge_base()
+-- knowledge.sqlite3 со словом пишущего и правилами фикстуры; в ней же — дела прежнего синка, с флагом их не видно
+local TROVE_TASKS = "00000000-0001-4000-8000-000000000002"
+
+local function own_db(word)
   local path = os.tmpname()
   local K = require("riddle.knowledge").open(path)
   K:put_snapshot("notion", { { id = "n1", title = "Дела", source = "notion", items = 0 } }, {})
+  K:set_core("tasks_source", word)
+  K:set_meta("cls:" .. TROVE_TASKS, json.encode({ tasks = true, project = "Project", due = "Due" }))
+  K:set_meta("cls_pick", TROVE_TASKS)
   K:close()
-  local env = make({ gemini_key = "km", notion_token = "secret_notion_TOKEN1" })
+  return path
+end
+
+-- дела с флагом — из trove.db, токен Notion для них не нужен; правила и слово пишущего — из knowledge.sqlite3
+function T.test_tasks_context_from_trove()
+  for _, cfg in ipairs({ { gemini_key = "km" }, { gemini_key = "km", notion_token = "secret_notion_TOKEN1" } }) do
+    local name = cfg.notion_token and "с токеном" or "без токена"
+    local env = make(cfg)
+    env.deps.trove, env.deps.trove_path = true, TROVE
+    env.deps.knowledge_path = own_db()
+    local _, mode, _, ctx = app.knowledge_text(env.deps)()
+    os.remove(env.deps.knowledge_path)
+    t.eq(mode, "small", name)
+    t.eq(ctx and ctx.collection.title, "Tasks", name); t.eq(ctx.why, "model", name)
+    t.eq(#ctx.open, 2, name)
+    t.eq(ctx.open[1].title, "Call the plumber", name); t.eq(ctx.open[1].project, "Flat", name)
+    t.eq(ctx.open[2].title, "Pack bags", name)
+    t.ok(logged(env, "riddle: tasks open=2 shown=2 via=model"), table.concat(env.logs, "\n"))
+  end
+end
+
+-- слово пишущего сильнее ключа конфига, ключ — сильнее выбора модели
+function T.test_tasks_book_from_trove_by_word_then_config()
+  local env = make({ gemini_key = "km", tasks_source = "Projects" })
   env.deps.trove, env.deps.trove_path = true, TROVE
-  env.deps.knowledge_path = path
-  local _, mode, _, tasks_ctx = app.knowledge_text(env.deps)()
+  env.deps.knowledge_path = own_db("Shopping")
+  local ctx = select(4, app.knowledge_text(env.deps)())
+  os.remove(env.deps.knowledge_path)
+  t.eq(ctx and ctx.collection.title, "Shopping"); t.eq(ctx.why, "user")
+  t.eq(#ctx.open, 3, "Bread куплен, Old soap в корзине")
+  env.deps.knowledge_path = own_db()
+  ctx = select(4, app.knowledge_text(env.deps)())
+  os.remove(env.deps.knowledge_path)
+  t.eq(ctx.collection.title, "Projects"); t.eq(ctx.why, "config")
+end
+
+-- сбой базы знаний знание из trove.db не гасит: нет только дел
+function T.test_trove_knowledge_outlives_broken_own_store()
+  local path = os.tmpname()
+  local f = io.open(path, "wb"); f:write(string.rep("не база данных ", 200)); f:close()
+  local env = make({ gemini_key = "km" })
+  env.deps.trove, env.deps.trove_path, env.deps.knowledge_path = true, TROVE, path
+  local _, mode, _, ctx = app.knowledge_text(env.deps)()
   os.remove(path)
   t.eq(mode, "small")
-  t.eq(tasks_ctx and tasks_ctx.titles[1], "Дела")
-  env.deps.knowledge_path = "/nonexistent/dir/knowledge.sqlite3"
-  _, mode, _, tasks_ctx = app.knowledge_text(env.deps)()
-  t.eq(mode, "small")
-  t.eq(tasks_ctx, nil)
+  t.eq(ctx, nil)
   t.ok(logged(env, "riddle: tasks read failed: "), table.concat(env.logs, "\n"))
 end
 

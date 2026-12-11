@@ -50,6 +50,13 @@ end
 local state = package.loaded["riddlediary/state"] or {}
 package.loaded["riddlediary/state"] = state
 
+-- the file trove_read: Notion comes from Trove's local database (riddle.trove), the old sync does not run. Read once
+-- per process: the controller's reading, the sync and the classification must not disagree
+local function troveRead()
+    if state.trove == nil then state.trove = flag_present("trove_read") end
+    return state.trove
+end
+
 local RiddleDiary = WidgetContainer:extend{
     name = "riddlediary",
     is_doc_only = false,
@@ -83,7 +90,7 @@ local function getController()
         state.controller = app.new_controller{
             cfg = cfg,
             devmode = flag_present("devmode"),
-            trove = flag_present("trove_read"),
+            trove = troveRead(),
             key_path = testKeyPath(),
             memory = mem,
             http = http,
@@ -133,7 +140,8 @@ local function getRunner()
 end
 
 -- Notion -> /mnt/us/riddle/knowledge.sqlite3 in the runner's subprocess ("sync"; an answer preempts it,
--- the pen cancels it). No notion_token in the config: nothing starts, the diary works as before.
+-- the pen cancels it). No notion_token in the config: nothing starts, the diary works as before. With trove_read
+-- it never starts: Trove's daemon keeps the copy.
 -- The log carries numbers and the failure reason only: no titles, no texts, no token.
 local SYNC_TIMEOUT_S = 600
 local SYNC_CHECK_S = 60 -- open/idle: the store is looked at no more often than this
@@ -170,7 +178,18 @@ local function writeSyncLast(err)
     if not ok or not res then logger.warn("riddle: sync_last not written:", ok and werr or res) end
 end
 
+-- classifying the bases, in the runner's child: a fresh LLM chain (its dead keys stay there), the chain's log lines
+-- are masked and ride back in the payload. -> text | nil, err, logs
+local function askModels(messages)
+    local chain = require("riddle.app").chain{ cfg = syncConfig(), http = require("riddle.http"), clock = monotonic_s }
+    local res = chain:remote_fn(messages, false, { max_tokens = 1500, temperature = 0 })()
+    local logs = {}
+    for i, line in ipairs(res.logs or {}) do logs[i] = chain.mask(line) end
+    return res.result and res.result.text, res.err, logs
+end
+
 local function startSync(why)
+    if troveRead() then return end
     local ok, err = pcall(function()
         local token = syncConfig().notion_token
         local tasks_source = syncConfig().tasks_source
@@ -204,22 +223,13 @@ local function startSync(why)
                 end,
                 clock = monotonic_s,
             }
-            local clock = monotonic_s
             return require("riddle.sync").run{
                 client = client,
                 store_path = require("riddle.knowledge").PATH,
                 wall = os.time,
-                clock = clock,
+                clock = monotonic_s,
                 tasks_source = tasks_source,
-                -- classifying the bases: a fresh LLM chain in this child (its dead keys stay here),
-                -- the chain's log lines are masked and ride back in the payload
-                classify = function(messages)
-                    local chain = require("riddle.app").chain{ cfg = syncConfig(), http = http, clock = clock }
-                    local res = chain:remote_fn(messages, false, { max_tokens = 1500, temperature = 0 })()
-                    local logs = {}
-                    for i, line in ipairs(res.logs or {}) do logs[i] = chain.mask(line) end
-                    return res.result and res.result.text, res.err, logs
-                end,
+                classify = askModels,
             }
         end, {
             timeout_s = SYNC_TIMEOUT_S,
@@ -253,27 +263,27 @@ local function startSync(why)
     if not ok then logger.warn("riddle: sync start failed", err) end
 end
 
--- read(K) with the parent's own short-lived connection to the store (open -> read -> close); a store that fails
--- raises. It runs on the UI thread (the status page, maybeSync), so a busy store is not waited for (busy_ms 0): the
--- read fails at once
-local function readStore(read)
+-- use(K) with the parent's own short-lived connection to the store (open -> use -> close); a store that fails
+-- raises. It runs on the UI thread (the status page, maybeSync, maybeClassify), so a busy store is not waited for
+-- (busy_ms 0): it fails at once
+local function withStore(use)
     local knowledge = require("riddle.knowledge")
     local K = knowledge.open(knowledge.PATH, 0)
-    local rok, v = pcall(read, K)
+    local uok, v = pcall(use, K)
     pcall(K.close, K)
-    if not rok then error(v, 0) end
+    if not uok then error(v, 0) end
     return v
 end
 
 -- the last good read: the store's meta, a string | nil
 local function readLastOk()
-    return readStore(function(K) return K:meta("last_ok") end)
+    return withStore(function(K) return K:meta("last_ok") end)
 end
 
 -- the status page, once per opening: the last good read and how many Notion documents and databases the store holds
 -- -> { last_ok, docs, collections }, one connection
 local function readStoreFacts()
-    return readStore(function(K)
+    return withStore(function(K)
         local s = K:stats()
         return { last_ok = K:meta("last_ok"), docs = s.docs, collections = s.collections }
     end)
@@ -282,6 +292,7 @@ end
 -- diary open, widget idle: sync only if the last good read is older than sync.STALE_S. cut: the pen has just cut a
 -- running sync (the widget asks once it is quiet) -- the once-a-minute pace does not hold that one back
 local function maybeSync(cut)
+    if troveRead() then return end
     local ok, err = pcall(function()
         if not syncConfig().notion_token then return end
         local now_s = monotonic_s()
@@ -297,6 +308,74 @@ local function maybeSync(cut)
         if require("riddle.sync").should_start(os.time(), last_ok, false) then startSync("stale") end
     end)
     if not ok then logger.warn("riddle: sync check failed", err) end
+end
+
+local CLASSIFY_TIMEOUT_S = 30 -- one pass of the chain (app.ANSWER_BUDGET_S) and the child's start, like an answer
+
+-- the schemas of Trove's databases for the classification; the rows are counted by the view, as the tasks see them
+local function readSchemas()
+    local notion_tasks = require("riddle.notion_tasks")
+    local snap = require("riddle.trove").read()
+    local seen = {}
+    for _, c in ipairs(notion_tasks.view(snap, { rules_by_id = {} }):collections()) do seen[c.id] = c end
+    return require("riddle.classes").schemas(snap.sources, function(id) return seen[id].items end,
+        function(src) return seen[src.id].depth end)
+end
+
+-- the classification's end, in the parent, the store's only writer here. Preempted by an answer ("cancelled"): the
+-- model has not failed, the next check asks again. Anything else without rules is a failure (classes.RETRY_S)
+local function saveClasses(hash, p, jerr)
+    if jerr == "cancelled" then return end
+    local classes = require("riddle.classes")
+    local res = p and p.res
+    for _, line in ipairs(p and p.logs or {}) do logger.info(line) end
+    if jerr then logger.warn("riddle: classify job failed:", jerr) end
+    local candidates = 0
+    for _, r in pairs(res and res.rules_by_id or {}) do
+        if r.tasks then candidates = candidates + 1 end
+    end
+    logger.info(classes.line{ classify = res and "ok" or "fail", candidates = candidates,
+        pick = res ~= nil and res.pick_id ~= nil, classify_ms = p and p.ms })
+    local sok, serr = pcall(withStore, function(K) classes.save(K, hash, res, os.time()) end)
+    if not sok then
+        -- nothing is remembered in the store (a full disk): without this the model would be asked every minute
+        state.cls_checked = monotonic_s() + classes.RETRY_S - SYNC_CHECK_S
+        logger.warn("riddle: classify not saved", serr)
+    end
+end
+
+-- trove_read, the diary open or idle: the databases' schemas have changed since the last classification -> the model
+-- is asked in the runner's subprocess ("classify"; an answer preempts it). Looked at once in SYNC_CHECK_S
+local function maybeClassify(why)
+    if not troveRead() then return end
+    local ok, err = pcall(function()
+        local now_s = monotonic_s()
+        if state.cls_checked and now_s - state.cls_checked < SYNC_CHECK_S then return end
+        local runner = getRunner()
+        if not runner or runner:busy() then return end
+        state.cls_checked = now_s
+        local classes = require("riddle.classes")
+        local schemas = readSchemas()
+        if #schemas == 0 then return end -- the store is not opened: that would create it for nothing
+        local st = withStore(function(K)
+            local name, hash = classes.state(K, schemas, os.time())
+            return { name = name, hash = hash }
+        end)
+        if st.name ~= "due" then return end
+        local started, serr = runner:start("classify", function()
+            local res, logs, ms = classes.ask(askModels, schemas, monotonic_s)
+            return { res = res, logs = logs, ms = ms }
+        end, {
+            timeout_s = CLASSIFY_TIMEOUT_S,
+            on_done = function(p, jerr) saveClasses(st.hash, p, jerr) end,
+        })
+        if started then
+            logger.info(string.format("riddle: classify start (%s)", why))
+        else
+            logger.warn("riddle: classify not started:", serr)
+        end
+    end)
+    if not ok then logger.warn("riddle: classify check failed", err) end
 end
 
 -- the marauder's map: the owner's point (riddle.mapjob) in the runner's subprocess ("map"; an answer preempts
@@ -448,7 +527,10 @@ function RiddleDiary:openDiary()
         controller = getController(),
         runner = getRunner(),
         autosuspend = self.ui and self.ui.autosuspend,
-        on_idle = maybeSync,
+        on_idle = function(cut)
+            maybeSync(cut)
+            maybeClassify("idle")
+        end,
         map_job = mapJob,
         map_point = mapPoint,
         map_terrain = mapTerrain,
@@ -461,6 +543,7 @@ function RiddleDiary:openDiary()
     state.diary = diary
     UIManager:show(diary, "full")
     maybeSync()
+    maybeClassify("open")
 end
 
 -- sleep closes the seal by the on_sleep rule, diary open or not (the widget also resets its page on Suspend);
