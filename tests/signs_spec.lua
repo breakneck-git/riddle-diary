@@ -211,6 +211,22 @@ function T.test_wide_limit_does_not_steal_arrow()
   t.eq((signs.detect(S.square[1], book)), false, "чужой штрих — нет знака")
 end
 
+-- по доле первый один знак (широкий порог), по расстоянию другой ближе не меньше чем в CLEAR раз: побеждает ближний
+function T.test_distance_beats_share()
+  local RAW = { dist = math.huge, size = 0, measure = glyph.span }
+  local near, far = V.moved(S.up[1], 10, 1, 0, 0), V.moved(S.up[1], 16, 1, 0, 0)
+  local dn = select(2, glyph.match(S.up[1], { near }, RAW))
+  local df = select(2, glyph.match(S.up[1], { far }, RAW))
+  t.ok(df >= signs.CLEAR * dn, string.format("сценарий: %.2f и %.2f", dn, df))
+  local got, _, why = signs.detect(S.up[1], {
+    tight = { drawings = { near }, limit = signs.LIMIT_MIN, size = signs.SIZE },
+    wide = { drawings = { far }, limit = signs.LIMIT_MAX, size = signs.SIZE },
+  })
+  t.ok(why.wide < why.tight and why.tight <= 1, string.format("по доле первый wide: %.3f %.3f", why.wide, why.tight))
+  t.eq(got, "tight")
+  t.eq(why.ambiguous, nil)
+end
+
 -- why — доля порога по каждому знаку, дошедшему до облака; best — наименьшая доля
 function T.test_why_shares()
   local name, best, why = signs.detect(S.up[1], book_of())
