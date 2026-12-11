@@ -299,6 +299,30 @@ function T.test_sync_error_deadline()
   sync_says("deadline", "Notion не ответил вовремя")
 end
 
+-- флаг trove_read: ошибка — sync_state.attempt_error форка Trove, текст исключения (src/trove/sync/passes.py, describe;
+-- классы — src/trove/notion.py). Те же фразы, что у старого синка
+function T.test_sync_error_trove_fork()
+  -- NotionHTTPError: «Notion answered <код>[ (<code>)]»; 401/403 — как notion.lua (unauthorized)
+  sync_says("Notion answered 401 (unauthorized)", "Notion не пускает — проверь ключ")
+  sync_says("Notion answered 401", "Notion не пускает — проверь ключ")
+  sync_says("Notion answered 403 (restricted_resource)", "Notion не пускает — проверь ключ")
+  sync_says("Notion answered 404 (object_not_found)", "Notion не нашёл страницу")
+  -- RateLimited после повторов; 429 public_api_request_blocked — NotionHTTPError
+  sync_says("Notion is rate limiting; it asked to wait 30 s", "Notion просит подождать")
+  sync_says("Notion answered 429 (public_api_request_blocked)", "Notion просит подождать")
+  -- NotionUnavailable: 5xx после повторов и сеть (класс исключения в скобках)
+  sync_says("Notion is unavailable: HTTP 502", "сбой на стороне Notion")
+  sync_says("Notion is unavailable: network error (TimeoutError)", "Notion не ответил вовремя")
+  sync_says("Notion is unavailable: network error (URLError)", "нет сети")
+  sync_says("Notion is unavailable: network error (ConnectionResetError)", "связь с Notion оборвалась")
+  sync_says("Notion is unavailable: network error (RemoteDisconnected)", "связь с Notion оборвалась")
+  -- NotionIncomplete
+  sync_says("Notion returned an incomplete listing: has_more without next_cursor", "прервалась на середине")
+  -- прочий отказ Notion (400 и т. п.) и иное — «подробности в журнале», не чужой класс
+  sync_says("Notion answered 400 (validation_error)", "ошибка, подробности в журнале")
+  sync_says("Notion is unavailable: answer is not JSON", "ошибка, подробности в журнале")
+end
+
 -- luasocket: закрытое соединение — обрыв; сети нет — «нет сети»; регистр не важен
 function T.test_sync_error_socket_texts()
   sync_says("closed", "связь с Notion оборвалась")

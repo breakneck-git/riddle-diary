@@ -148,8 +148,28 @@ end
 local NET_REASON = { offline = "нет сети", slow = "Notion не ответил вовремя", limit = "Notion просит подождать" }
 local UNKNOWN = "ошибка, подробности в журнале"
 
+-- сетевой сбой форка (класс исключения Python) -> текст старого синка того же класса
+local TROVE_NET = { TimeoutError = "timeout", URLError = "offline" }
+
+-- Текст sync_state.attempt_error форка Trove (флаг trove_read; src/trove/notion.py, тексты исключений) -> текст
+-- старого синка того же класса; иной текст — как есть
+local function from_trove(e)
+  local status_code, code = e:match("^Notion answered (%d+)%s*%(?([^)]*)%)?$")
+  if status_code then
+    if status_code == "401" or status_code == "403" then return "unauthorized" end
+    return "http " .. status_code .. (code ~= "" and (" " .. code) or "")
+  end
+  if e:match("^Notion is rate limiting") then return "http 429" end
+  local http = e:match("^Notion is unavailable: HTTP (%d+)")
+  if http then return "http " .. http end
+  local class = e:match("^Notion is unavailable: network error %((.-)%)")
+  if class then return TROVE_NET[class] or ("connection lost: " .. class) end
+  if e:match("^Notion returned an incomplete listing") then return "incomplete" end
+  return e
+end
+
 function status.sync_reason(err)
-  local e = tostring(err)
+  local e = from_trove(tostring(err))
   -- ответ вытеснил синхронизацию; maybeSync запустит её снова (удачная не сдвинулась)
   if e == "cancelled" then return "прервана ответом, повторится", true end
   if e:sub(1, 5) == "lua: " then return UNKNOWN end
