@@ -579,6 +579,8 @@ function RiddleDiary:openDiary()
         end,
         -- the exit gesture only: a KOReader restart closes the widget too, and the daemon outlives it
         on_exit = function() withDaemon(function(D) D:stop() end) end,
+        -- devtest reopen=: the diary opens again after the exit gesture (a dev device only)
+        reopen = flag_present("devmode") and function() self:openDiary() end or nil,
     }
     state.diary = diary
     UIManager:show(diary, "full")

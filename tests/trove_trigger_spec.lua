@@ -423,6 +423,22 @@ function T.test_exit_gesture_stops_daemon_but_restart_does_not()
   end
 end
 
+-- devtest reopen=: выход жестом и открытие снова раньше конца stop -> одной цепочкой `stop; daemon`. Колбэк открытия
+-- плагин даёт виджету только при devmode
+function T.test_reopen_after_exit_is_devmode_only_and_restarts_the_daemon()
+  local p = flagged({ files = { [daemon.SCRIPT] = "", [FLAG] = "", ["/mnt/us/riddle/devmode"] = "" } })
+  p.plugin:openDiary()
+  local w = p.widgets[1]
+  t.eq(type(w.reopen), "function")
+  w.on_exit(); w.on_close()
+  w.reopen()
+  t.eq(#p.widgets, 2, "дневник открыт снова")
+  t.eq(modes(p), "daemon stop stop daemon")
+  p = with_daemon(true)
+  p.plugin:openDiary()
+  t.eq(p.widgets[1].reopen, nil, "без devmode колбэка нет")
+end
+
 -- база, чей писатель убит посреди большой записи без WAL: рядом горячий -journal, и на одно чтение её не открыть
 local function killed_mid_write(path)
   local sys = shim.sys()
