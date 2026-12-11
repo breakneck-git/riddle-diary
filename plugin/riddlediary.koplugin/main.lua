@@ -314,11 +314,11 @@ local function readStoreFacts()
     end)
 end
 
--- diary open, widget idle: Trove's daemon is looked at with the flag and without; the old sync starts only if the last
--- good read is older than sync.STALE_S. cut: the pen has just cut a running sync (the widget asks once it is quiet) --
--- the once-a-minute pace does not hold that one back
+-- diary open, widget idle: the old sync starts only if the last good read is older than sync.STALE_S. cut: the pen has
+-- just cut a running sync (the widget asks once it is quiet) -- the once-a-minute pace does not hold that one back.
+-- Trove's daemon is not looked at here: the widget may stay busy for long (its last reply stands until a touch), so
+-- the daemon has its own timer while the diary is open (trove_daemon watch)
 local function maybeSync(cut)
-    ensureDaemon("idle")
     if troveRead() then return end
     local ok, err = pcall(function()
         if not syncConfig().notion_token then return end
@@ -573,14 +573,19 @@ function RiddleDiary:openDiary()
         trove_facts = troveRead() and function() return require("riddle.trove").read_freshness() end or nil,
         read_file = readFile, -- and its files (the build, the sync's last run, /proc)
         on_close = function()
-            if state.diary == diary then state.diary = nil end
+            if state.diary ~= diary then return end
+            state.diary = nil
+            withDaemon(function(D) D:unwatch() end)
         end,
         -- the exit gesture only: a KOReader restart closes the widget too, and the daemon outlives it
         on_exit = function() withDaemon(function(D) D:stop() end) end,
+        -- devtest reopen=: the diary opens again after the exit gesture (a dev device only)
+        reopen = flag_present("devmode") and function() self:openDiary() end or nil,
     }
     state.diary = diary
     UIManager:show(diary, "full")
     ensureDaemon("open")
+    withDaemon(function(D) D:watch(function(s, fn) UIManager:scheduleIn(s, fn) end) end)
     maybeSync()
     maybeClassify("open")
 end
@@ -595,7 +600,7 @@ function RiddleDiary:onSuspend()
     startSync("suspend")
 end
 
--- the daemon may have died in the sleep; the idle check comes later, at the diary's next quiet moment
+-- the daemon may have died in the sleep; KOReader's timers do not run in it, so the watch's next check may be late
 function RiddleDiary:onResume()
     if state.diary then ensureDaemon("resume") end
 end

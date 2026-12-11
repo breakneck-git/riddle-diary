@@ -348,19 +348,43 @@ local function modes(p)
   return table.concat(out, " ")
 end
 
--- демон нужен и для записи: флаг чтения его не касается, токена и сети проверка не ждёт
-function T.test_open_and_idle_keep_the_daemon_up_with_the_flag_and_without()
+-- таймеры проверки демона, что стоят сейчас: каждый раз в CHECK_S -> сколько прошло
+local function watch_tick(p)
+  local due = {}
+  for i = #p.ui.timers, 1, -1 do
+    if p.ui.timers[i].s == daemon.CHECK_S then table.insert(due, 1, table.remove(p.ui.timers, i).fn) end
+  end
+  for _, fn in ipairs(due) do fn() end
+  return #due
+end
+
+-- демон нужен и для записи: флаг чтения его не касается, токена и сети проверка не ждёт. Простоя она не ждёт тоже:
+-- после подачи последняя реплика стоит до касания, и простой не наступает (приёмка на Kindle: убитый демон не
+-- поднялся за 3 минуты)
+function T.test_open_and_a_minute_keep_the_daemon_up_with_the_flag_and_without()
   for _, on in ipairs({ true, false }) do
     local p = with_daemon(on)
     p.plugin:openDiary()
     t.eq(modes(p), "daemon", "открытие")
     t.eq(count(p.LOG, "riddle: trove daemon check (open) in 0 ms"), 1, table.concat(p.LOG, "\n"))
-    idle(p, 59)
-    t.eq(modes(p), "daemon", "минута не прошла")
-    idle(p, 1)
-    t.eq(modes(p), "daemon daemon", "простой")
-    t.eq(count(p.LOG, "riddle: trove daemon check (idle)"), 1)
+    idle(p, 60)
+    t.eq(modes(p), "daemon", "простой демона не трогает")
+    t.eq(watch_tick(p), 1, "одна проверка в минуту")
+    t.eq(modes(p), "daemon daemon", "минута прошла, касаний не было")
+    t.eq(count(p.LOG, "riddle: trove daemon check (watch)"), 1)
+    t.eq(watch_tick(p), 1, "и следующая")
+    t.eq(modes(p), "daemon daemon daemon")
   end
+end
+
+-- закрытый дневник демона не проверяет: его поднимает следующее открытие
+function T.test_closed_diary_stops_the_watch()
+  local p = with_daemon(true)
+  p.plugin:openDiary()
+  p.widgets[1].on_close()
+  t.eq(watch_tick(p), 1)
+  t.eq(modes(p), "daemon")
+  t.eq(watch_tick(p), 0, "таймер не ставится снова")
 end
 
 function T.test_no_daemon_on_the_device_is_quiet()
@@ -399,6 +423,22 @@ function T.test_exit_gesture_stops_daemon_but_restart_does_not()
   end
 end
 
+-- devtest reopen=: выход жестом и открытие снова раньше конца stop -> одной цепочкой `stop; daemon`. Колбэк открытия
+-- плагин даёт виджету только при devmode
+function T.test_reopen_after_exit_is_devmode_only_and_restarts_the_daemon()
+  local p = flagged({ files = { [daemon.SCRIPT] = "", [FLAG] = "", ["/mnt/us/riddle/devmode"] = "" } })
+  p.plugin:openDiary()
+  local w = p.widgets[1]
+  t.eq(type(w.reopen), "function")
+  w.on_exit(); w.on_close()
+  w.reopen()
+  t.eq(#p.widgets, 2, "дневник открыт снова")
+  t.eq(modes(p), "daemon stop stop daemon")
+  p = with_daemon(true)
+  p.plugin:openDiary()
+  t.eq(p.widgets[1].reopen, nil, "без devmode колбэка нет")
+end
+
 -- база, чей писатель убит посреди большой записи без WAL: рядом горячий -journal, и на одно чтение её не открыть
 local function killed_mid_write(path)
   local sys = shim.sys()
@@ -423,7 +463,7 @@ function T.test_unreadable_database_does_not_keep_the_daemon_down()
   p.plugin:openDiary()
   t.eq(modes(p), "daemon")
   t.ok(not pcall(p.widgets[1].trove_facts), "страница состояния: отказ, не пустые числа")
-  idle(p, 60)
+  watch_tick(p)
   t.eq(modes(p), "daemon daemon")
   exec(trove.PATH, "BEGIN IMMEDIATE; COMMIT") -- демон поднялся и открыл базу на запись
   t.eq(p.widgets[1].trove_facts().docs, 11, "дальше она читается")

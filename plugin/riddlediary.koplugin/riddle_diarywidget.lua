@@ -432,6 +432,8 @@ local Diary = Widget:extend{
     runner = nil,
     -- called when nothing is on screen and nothing is pending (the plugin may start the Notion sync)
     on_idle = nil,
+    -- devmode only: opens the diary anew (devtest reopen=, after the exit gesture); nil elsewhere
+    reopen = nil,
     -- the map's point: map_job() runs in the subprocess (riddle.mapjob.run, the only writer of map/),
     -- map_point() -> the saved point | nil reads it in this process; nil: no job, no point
     map_job = nil,

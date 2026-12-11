@@ -8,6 +8,9 @@
 -- замеров LLM на настоящем почерке. full=1 — синтетика на всю страницу (размер PNG).
 -- offline — имитация Wi‑Fi без интернета в процессе: dns — nameserver в никуда и пустой кэш IP,
 -- tcp — кэш IP провайдеров (в т.ч. своих из конфига) указывает в никуда (connect висит).
+-- reopen=S (только с exit=1) — через S с после выхода жестом дневник открывается снова в том же процессе KOReader:
+-- открытие раньше конца stop демона Trove проверяет ветку `stop; daemon`. Строки "riddle: TEST reopen in S s" и
+-- "riddle: TEST reopen".
 --
 -- Без экрана: "feed=N gap=S full=1 new=1 offline=dns|tcp" — N образцов devsamples (или full=1:
 -- синтетика на всю страницу, отрисованная только в PNG) идут прямо в controller:on_page раз в
@@ -26,6 +29,9 @@
 -- страницы → через 5 с касание пером → ждём закрытия → пауза. Печать любая (треугольник — не сообщение модели). Строки
 -- "riddle: TRIANGLE cycle i open=<мс>" и "… cycle i close=<мс>" (мс от подъёма пера; -1 — не дождались за 30 с; при
 -- промахе открытия одна строка "open=-1 close=-1") и итог "riddle: TRIANGLE n=N opened=K closed=M".
+-- Во всём devmode каждое открытие страницы состояния (треугольником пером или этим режимом) пишет её строки о
+-- синхронизации и счёте: "riddle: TEST status Синхронизация: …", "riddle: TEST status Notion: N документов, M баз" —
+-- только числа и виды, без названий баз и текста ошибки.
 -- Знак печати без пера: "seal=A,B,A,A2,triangle,tiny" — список фигур через запятую, каждая — одна страница пером (через
 -- feedEvent), после каждой ждём ответа. A — знак 1 штрих (Z), A2 — тот же с дрожанием (совпадает с A), B — другой знак
 -- (N), tiny — мелкий (меньше glyph.SIZE, но не случайное касание), triangle — треугольник. Образец ключа в этом режиме
@@ -148,6 +154,12 @@ function devtest.roseStrokes()
         return { p = p }
     end
     return { { p = circle }, bar(380, 330, 385, 670), bar(215, 505, 545, 495) }
+end
+
+-- "reopen=S" with "exit=1" in the testmode string -> S | nil: the diary opens again S seconds after the exit gesture
+function devtest.parseReopen(s)
+    if not s:match("exit=1") then return nil end
+    return tonumber(s:match("reopen=(%d+)"))
 end
 
 -- "triangle=N" in the testmode string -> N | nil
@@ -330,6 +342,39 @@ function devtest.install(Diary, h)
     -- page 2 while it appears, page 3 while it holds, page 4 while it dissolves, and so on.
     -- File content: "cycles=N exit=1 shots=0". One-shot: the file is removed.
 
+    -- the status page, opened: its rows of the sync and of the counts go to the log, as on the page (status.lines of
+    -- the facts it was opened with). Those two rows only: numbers and kinds (an error is the page's phrase of its
+    -- class), no name of a database, no network, no error's text
+    local openStatus = Diary.openStatus
+    function Diary:openStatus(...)
+        openStatus(self, ...)
+        local view = self.status
+        if not view then return end
+        pcall(function()
+            for _, row in ipairs(require("riddle.status").lines(view.facts).rows) do
+                if row:find("^Синхронизация: ") or row:find("^Notion: ") then
+                    logger.info("riddle: TEST status " .. row)
+                end
+            end
+        end)
+    end
+
+    -- reopen=S: the exit gesture that ends a run (testFinish set reopen_s) opens the diary again S seconds later, in
+    -- the same KOReader process, by the plugin's reopen (devmode only, main.lua). The widget's own timers die with it,
+    -- so the wait is UIManager's
+    local exit = Diary.exit
+    function Diary:exit(...)
+        local s, again = self.reopen_s, self.reopen
+        self.reopen_s = nil
+        exit(self, ...)
+        if not (s and again) then return end
+        logger.info(string.format("riddle: TEST reopen in %d s", s))
+        UIManager:scheduleIn(s, function()
+            logger.info("riddle: TEST reopen")
+            again()
+        end)
+    end
+
     -- every sleep is counted: a devtest run that began before it is over (runSignRounds: awake)
     local onSuspend = Diary.onSuspend
     function Diary:onSuspend(...)
@@ -367,6 +412,7 @@ function devtest.install(Diary, h)
         self.test = {
             cycles = tonumber(s:match("cycles=(%d+)")) or 1,
             exit = s:match("exit=1") ~= nil,
+            reopen = devtest.parseReopen(s),
             shots = s:match("shots=0") == nil,
             samples = s:match("samples=1") ~= nil,
             full = s:match("full=1") ~= nil,
@@ -484,6 +530,7 @@ function devtest.install(Diary, h)
         logger.info(string.format("riddle: TEST finished, %d pages, %d answers, RSS KB %d", t.n, t.answers, rssKB()))
         self.test = nil
         if t.exit then
+            self.reopen_s = t.reopen -- Diary:exit below opens the diary again
             -- synthetic 3 s hold in the top-right corner
             local tev = { slot = 0, id = 7, x = self.w - 40, y = 40, timev = now() }
             self.gd:feedEvent({ tev })
