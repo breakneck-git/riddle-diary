@@ -1,12 +1,18 @@
 -- main.lua с флагом trove_read: старый синк не запускается, базы классифицируются при смене их схемы. Плагин — на
 -- стенде plugin_stand; trove.db (копия фикстуры), knowledge.sqlite3 и правила (riddle.classes) — настоящие.
 require("sqlite_shim")
+local ffi = require("ffi")
 local t = require("t")
+local diaries = require("diary_stand") -- до plugin_stand: виджет берёт свои заглушки KOReader
+local shim = require("subprocess_shim")
 local sqlite = require("lua-ljsqlite3/init")
 local stand = require("plugin_stand")
 local classes = require("riddle.classes")
 local knowledge = require("riddle.knowledge")
+local daemon = require("riddle.trove_daemon")
 local trove = require("riddle.trove")
+
+ffi.cdef("int getpid(void);")
 
 local FLAG = "/mnt/us/riddle/trove_read"
 local TASKS = "00000000-0001-4000-8000-000000000002"
@@ -323,6 +329,115 @@ function T.test_child_asks_the_chain_and_writes_nothing()
   t.ok(sent:find('"title":"Shopping","items":4', 1, true), "строка из корзины сосчитана: " .. sent)
   t.ok(not sent:find("Milk", 1, true), "строк в запросе нет")
   t.eq(meta("cls_hash"), nil)
+end
+
+-- демон Trove -------------------------------------------------------------------------------------------------
+
+-- плагин, у которого есть run.sh демона; on — с флагом trove_read
+local function with_daemon(on, sql)
+  return flagged({ files = { [daemon.SCRIPT] = "", [FLAG] = on and "" or nil } }, sql)
+end
+
+-- режимы run.sh по порядку вызовов; каждая команда уходит в фон
+local function modes(p)
+  local out = {}
+  for _, cmd in ipairs(p.env.execs) do
+    t.ok(cmd:match("&%s*$"), "не в фоне: " .. cmd)
+    for mode in cmd:gmatch("run%.sh (%a+)") do out[#out + 1] = mode end
+  end
+  return table.concat(out, " ")
+end
+
+-- демон нужен и для записи: флаг чтения его не касается, токена и сети проверка не ждёт
+function T.test_open_and_idle_keep_the_daemon_up_with_the_flag_and_without()
+  for _, on in ipairs({ true, false }) do
+    local p = with_daemon(on)
+    p.plugin:openDiary()
+    t.eq(modes(p), "daemon", "открытие")
+    t.eq(count(p.LOG, "riddle: trove daemon check (open) in 0 ms"), 1, table.concat(p.LOG, "\n"))
+    idle(p, 59)
+    t.eq(modes(p), "daemon", "минута не прошла")
+    idle(p, 1)
+    t.eq(modes(p), "daemon daemon", "простой")
+    t.eq(count(p.LOG, "riddle: trove daemon check (idle)"), 1)
+  end
+end
+
+function T.test_no_daemon_on_the_device_is_quiet()
+  local p = flagged{}
+  p.plugin:openDiary()
+  p.plugin:onResume()
+  p.widgets[1].on_exit()
+  t.eq(#p.env.execs, 0)
+  t.eq(count(p.LOG, "trove daemon"), 0, table.concat(p.LOG, "\n"))
+end
+
+function T.test_resume_checks_the_daemon_only_with_the_diary_open()
+  local p = with_daemon(true)
+  p.plugin:onResume()
+  t.eq(modes(p), "", "дневник закрыт")
+  p.plugin:openDiary()
+  p.plugin:onResume()
+  t.eq(modes(p), "daemon daemon")
+  t.eq(count(p.LOG, "riddle: trove daemon check (resume)"), 1)
+end
+
+-- настоящий виджет с колбэками плагина: выход жестом гасит демона, закрытие без жеста (перезапуск KOReader) — нет
+function T.test_exit_gesture_stops_daemon_but_restart_does_not()
+  for _, gesture in ipairs({ true, false }) do
+    local p = with_daemon(true)
+    p.plugin:openDiary()
+    local d = diaries.diary()
+    d.unhookInput, d.restoreAutosuspend = diaries.nop, diaries.nop
+    d.on_exit, d.on_close = p.widgets[1].on_exit, p.widgets[1].on_close
+    if gesture then d:exit() end -- UIManager:close у стенда пуст: виджет закрывает следующая строка
+    d:onCloseWidget()
+    t.eq(modes(p), gesture and "daemon stop" or "daemon")
+    t.eq(count(p.LOG, "riddle: trove daemon stop"), gesture and 1 or 0)
+    p.plugin:openDiary()
+    t.eq(modes(p), gesture and "daemon stop stop daemon" or "daemon daemon", "открыт снова")
+  end
+end
+
+-- база, чей писатель убит посреди большой записи без WAL: рядом горячий -journal, и на одно чтение её не открыть
+local function killed_mid_write(path)
+  local sys = shim.sys()
+  local pid, fd = sys.spawn(function()
+    local conn = sqlite.open(path, "rw")
+    conn:exec("PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; BEGIN IMMEDIATE; CREATE TABLE junk(x); " ..
+      "UPDATE pages SET last_edited_time = 'lost'; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n " ..
+      "WHERE i < 200) INSERT INTO junk SELECT hex(randomblob(2000)) FROM n")
+    ffi.C.kill(ffi.C.getpid(), 9)
+  end)
+  sys.read_all(fd)
+  while not sys.done(pid) do ffi.C.usleep(1000) end
+end
+
+-- такую базу чинит только писатель, то есть сам демон: отказ чтения не мешает его поднять
+function T.test_unreadable_database_does_not_keep_the_daemon_down()
+  local p = with_daemon(true)
+  killed_mid_write(trove.PATH)
+  local R, err = trove.open(trove.PATH)
+  t.eq(R, nil, "сценарий: база не читается")
+  t.ok(err:find("readonly database", 1, true), err)
+  p.plugin:openDiary()
+  t.eq(modes(p), "daemon")
+  t.ok(not pcall(p.widgets[1].trove_facts), "страница состояния: отказ, не пустые числа")
+  idle(p, 60)
+  t.eq(modes(p), "daemon daemon")
+  exec(trove.PATH, "BEGIN IMMEDIATE; COMMIT") -- демон поднялся и открыл базу на запись
+  t.eq(p.widgets[1].trove_facts().docs, 11, "дальше она читается")
+end
+
+-- страница состояния: с флагом — свежесть trove.db, без него — прежние источники
+function T.test_status_facts_come_from_trove_with_the_flag_only()
+  local p = with_daemon(true)
+  p.plugin:openDiary()
+  local f = p.widgets[1].trove_facts()
+  t.eq(f.docs, 11); t.eq(f.collections, 3); t.eq(type(f.ok_at), "number")
+  p = with_daemon(false)
+  p.plugin:openDiary()
+  t.eq(p.widgets[1].trove_facts, nil)
 end
 
 local paths = { trove.PATH, knowledge.PATH }

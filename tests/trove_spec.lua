@@ -11,6 +11,7 @@ local nt = require("riddle.notion_text")
 local trove = require("riddle.trove")
 local classes = require("riddle.classes")
 local docs = require("riddle.notion_docs")
+local iso = require("riddle.iso")
 local notion_tasks = require("riddle.notion_tasks")
 local sync = require("riddle.sync")
 
@@ -524,6 +525,90 @@ function T.test_sources_alone_equal_the_snapshot()
     end
     t.eq(notion_tasks.schema_hash(got), notion_tasks.schema_hash(expected), name)
   end
+end
+
+-- свежесть для страницы состояния ---------------------------------------------------------------------------------
+
+local TEN = iso.epoch("2026-12-01T10:00:00.000Z") -- все метки фикстуры
+
+-- свежесть копии, в которой выполнен sql
+local function freshness(sql)
+  return trove.read_freshness(changed(FIX .. "trove.db", sql or "SELECT 1"))
+end
+
+local function state(set, slug)
+  return "UPDATE sync_state SET " .. set .. (slug and " WHERE collection = '" .. slug .. "'" or "")
+end
+
+function T.test_freshness()
+  local f = freshness()
+  t.eq(f.ok_at, TEN)
+  t.eq(f.collections, 3, "страницы вне баз — не база")
+  t.eq(f.docs, 11, "без строки из корзины, со страницами вне баз")
+  t.eq(f.err, nil); t.eq(f.last_at, nil)
+end
+
+-- числа страницы — те же, что у сводки: база в корзине и закрытая база не считаются
+function T.test_freshness_counts_what_the_diary_reads()
+  for name, sql in pairs({ ["закрыта"] = state("attempt_http = 403", "shopping"),
+      ["в корзине"] = "UPDATE data_sources SET schema_json = json_set(schema_json, '$.in_trash', json('true')) " ..
+        "WHERE collection = 'shopping'" }) do
+    local path = changed(FIX .. "trove.db", sql)
+    local f = trove.read_freshness(path)
+    t.eq(f.docs, #docs.list(snap(path)), name); t.eq(f.docs, 7, name)
+    t.eq(f.collections, #snap(path).sources, name); t.eq(f.collections, 2, name)
+  end
+end
+
+-- самая старая из коллекций; страницы вне баз — тоже коллекция
+function T.test_freshness_is_of_the_oldest_collection()
+  for _, slug in ipairs({ "tasks", "pages" }) do
+    local old = "'2026-12-01T09:00:00.000Z'"
+    t.eq(freshness(state("success_at = " .. old .. ", full_success_at = " .. old, slug)).ok_at, TEN - 3600, slug)
+  end
+end
+
+-- success_at двигает только проход по правкам: после одних полных он NULL, после свежего полного — отстаёт
+function T.test_freshness_takes_the_later_of_both_passes()
+  t.eq(freshness(state("success_at = NULL")).ok_at, TEN)
+  t.eq(freshness(state("full_success_at = NULL")).ok_at, TEN)
+  t.eq(freshness(state("success_at = '2026-12-01T09:00:00.000Z'")).ok_at, TEN)
+  t.eq(freshness(state("full_success_at = '2026-12-01T09:00:00.000Z'")).ok_at, TEN)
+end
+
+-- первый синк ещё не дошёл до базы: сказать «всё свежее» нельзя
+function T.test_freshness_is_unknown_until_every_collection_is_read()
+  t.eq(freshness(state("success_at = NULL, full_success_at = NULL", "tasks")).ok_at, nil)
+  t.eq(freshness(state("collection = 'x'", "tasks")).ok_at, nil, "о коллекции ещё нет записи")
+end
+
+-- базу закрыли (403/404): её метка застыла навсегда, а отказ — не сбой синхронизации
+function T.test_freshness_leaves_out_a_refused_database()
+  for _, http in ipairs({ 403, 404 }) do
+    local f = freshness(state("attempt_http = " .. http .. ", attempt_error = 'Notion answered " .. http ..
+      "', success_at = '2026-11-01T10:00:00.000Z', full_success_at = NULL", "shopping"))
+    t.eq(f.ok_at, TEN, http); t.eq(f.err, nil, http); t.eq(f.last_at, nil, http)
+  end
+end
+
+function T.test_freshness_error()
+  local f = freshness(state("attempt_at = '2026-12-01T10:05:00.000Z', attempt_error = 'Notion is unavailable: x'",
+    "tasks"))
+  t.eq(f.err, "Notion is unavailable: x"); t.eq(f.last_at, TEN + 300); t.eq(f.ok_at, TEN)
+end
+
+-- дневник закрыли посреди прохода: остановка — не сбой, но и чужого сбоя не прячет
+function T.test_freshness_stop_is_not_an_error()
+  local stopped = state("attempt_error = 'the sync was asked to stop'", "shopping")
+  local f = freshness(stopped)
+  t.eq(f.err, nil); t.eq(f.last_at, nil)
+  t.eq(freshness(stopped .. ";" .. state("attempt_error = 'boom'", "projects")).err, "boom")
+end
+
+-- читать ещё нечего: демон только начал
+function T.test_freshness_without_collections()
+  local f = freshness("UPDATE data_sources SET schema_json = NULL")
+  t.eq(f.ok_at, nil); t.eq(f.err, nil); t.eq(f.docs, 0); t.eq(f.collections, 0)
 end
 
 local ok, err = pcall(t.run, T)

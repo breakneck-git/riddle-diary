@@ -252,6 +252,51 @@ function T.test_device_sources_read_build_and_sync_files()
   t.ok(not painted_prefix(d, "Батарея:"), "строки батареи нет")
 end
 
+-- страница на источниках устройства с флагом trove_read: facts — чтение свежести Trove; прежние хранилище и sync_last
+-- есть, но говорят другое
+local function trove_page(facts)
+  local d = diary()
+  d.statusSources = Diary.statusSources
+  d.read_file = function(path)
+    if path == sync.LAST_PATH then return sync.last_line(os.time() - 120, "unauthorized") end
+  end
+  d.store = function() error("хранилище старого синка читать незачем") end
+  d.trove_facts = facts
+  page_done(d, strokes_of(TF, "equilateral"))
+  run(1)
+  t.ok(d.status, "открыта")
+  return d
+end
+
+function T.test_status_shows_trove_freshness()
+  local reads = 0
+  local d = trove_page(function()
+    reads = reads + 1
+    return { ok_at = os.time() - 300, docs = 1234, collections = 12 }
+  end)
+  t.eq(reads, 1, "одно чтение на открытие страницы")
+  t.ok(painted(d, "Синхронизация: удачная 5 мин назад"), table.concat(d.painted, " | "))
+  t.ok(painted(d, "Notion: 1 234 документа, 12 баз"), table.concat(d.painted, " | "))
+end
+
+function T.test_status_shows_trove_error()
+  local now = os.time()
+  local d = trove_page(function()
+    return { ok_at = now - 3600, last_at = now - 120, err = "Notion is unavailable: timeout", docs = 3, collections = 1 }
+  end)
+  t.ok(painted(d, "Синхронизация: удачная 1 ч назад; последняя попытка — 2 мин назад, Notion не ответил вовремя"),
+       table.concat(d.painted, " | "))
+end
+
+-- база Trove не читается (её ещё нет, писатель убит): «—», причина — в журнале; старый sync_last за неё не отвечает
+function T.test_status_with_unreadable_trove()
+  local d = trove_page(function() error("ljsqlite3[cantopen] unable to open database file", 0) end)
+  t.ok(painted(d, "Синхронизация: —"), table.concat(d.painted, " | "))
+  t.ok(painted(d, "Notion: —"), table.concat(d.painted, " | "))
+  t.eq(count("riddle: status, trove off: ljsqlite3[cantopen] unable to open database file"), 1,
+       table.concat(S.LOG, "\n"))
+end
+
 -- провод на устройстве: заряд страницы состояния — powerd устройства (getCapacity, isCharging); подменён только powerd,
 -- источники — настоящие Diary.statusSources. Низкий заряд без зарядки — поломка в шапке, на зарядке — нет
 function T.test_device_sources_read_powerd()

@@ -139,6 +139,31 @@ local function getRunner()
     return state.runner or nil
 end
 
+-- Trove's daemon (riddle.trove_daemon), once per KOReader process: it keeps trove.db and takes the diary's writes, so
+-- the flag trove_read does not matter here. use(D); a failure must not touch the diary
+local function withDaemon(use)
+    local ok, err = pcall(function()
+        if not state.daemon then
+            state.daemon = require("riddle.trove_daemon").new{
+                exec = os.execute,
+                exists = function(path)
+                    local f = io.open(path, "r")
+                    if f then f:close() end
+                    return f ~= nil
+                end,
+                clock = monotonic_s,
+                log = function(line) logger.info(line) end,
+            }
+        end
+        use(state.daemon)
+    end)
+    if not ok then logger.warn("riddle: trove daemon failed", err) end
+end
+
+local function ensureDaemon(why)
+    withDaemon(function(D) D:ensure(why) end)
+end
+
 -- Notion -> /mnt/us/riddle/knowledge.sqlite3 in the runner's subprocess ("sync"; an answer preempts it,
 -- the pen cancels it). No notion_token in the config: nothing starts, the diary works as before. With trove_read
 -- it never starts: Trove's daemon keeps the copy.
@@ -289,9 +314,11 @@ local function readStoreFacts()
     end)
 end
 
--- diary open, widget idle: sync only if the last good read is older than sync.STALE_S. cut: the pen has just cut a
--- running sync (the widget asks once it is quiet) -- the once-a-minute pace does not hold that one back
+-- diary open, widget idle: Trove's daemon is looked at with the flag and without; the old sync starts only if the last
+-- good read is older than sync.STALE_S. cut: the pen has just cut a running sync (the widget asks once it is quiet) --
+-- the once-a-minute pace does not hold that one back
 local function maybeSync(cut)
+    ensureDaemon("idle")
     if troveRead() then return end
     local ok, err = pcall(function()
         if not syncConfig().notion_token then return end
@@ -542,13 +569,18 @@ function RiddleDiary:openDiary()
         map_point = mapPoint,
         map_terrain = mapTerrain,
         store = readStoreFacts, -- the status page: when the last good read was, what the store holds
+        -- the same with trove_read: how fresh trove.db is
+        trove_facts = troveRead() and function() return require("riddle.trove").read_freshness() end or nil,
         read_file = readFile, -- and its files (the build, the sync's last run, /proc)
         on_close = function()
             if state.diary == diary then state.diary = nil end
         end,
+        -- the exit gesture only: a KOReader restart closes the widget too, and the daemon outlives it
+        on_exit = function() withDaemon(function(D) D:stop() end) end,
     }
     state.diary = diary
     UIManager:show(diary, "full")
+    ensureDaemon("open")
     maybeSync()
     maybeClassify("open")
 end
@@ -561,6 +593,11 @@ function RiddleDiary:onSuspend()
     if ctl then ctl:on_sleep() end
     -- the diary widget (above the plugin in the window stack) got Suspend first and freed the runner
     startSync("suspend")
+end
+
+-- the daemon may have died in the sleep; the idle check comes later, at the diary's next quiet moment
+function RiddleDiary:onResume()
+    if state.diary then ensureDaemon("resume") end
 end
 
 function RiddleDiary:onNetworkConnected()

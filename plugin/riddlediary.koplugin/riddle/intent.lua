@@ -5,6 +5,7 @@
 -- body_version}… }, у страницы вне баз source_id не из bases. Страницы подаёт вызывающий — только живые (в trove.db
 -- gone_at IS NULL): признака корзины здесь нет, страница из корзины дала бы план, а её живая тёзка — ложный many_pages.
 local json = require("dkjson")
+local iso = require("riddle.iso")
 local notion_tasks = require("riddle.notion_tasks")
 local notion_text = require("riddle.notion_text")
 local str = require("riddle.str")
@@ -154,10 +155,9 @@ local function moment(v, offset)
   return v:sub(1, 10) .. "T" .. rest:sub(2) .. added, true
 end
 
--- миг времени с поясом (moment) -> секунды UTC; iso_epoch ждёт секунды — без них ":00". sync — модуль синхронизации с
--- базой знаний: грузится с первым диапазоном времени, а не с дневником
+-- миг времени с поясом (moment) -> секунды UTC; iso.epoch ждёт секунды — без них ":00"
 local function instant(v)
-  return require("riddle.sync").iso_epoch((v:gsub("^(.-T%d%d:%d%d)([Z+-])", "%1:00%2")))
+  return iso.epoch((v:gsub("^(.-T%d%d:%d%d)([Z+-])", "%1:00%2")))
 end
 
 -- конец раньше начала (moment обоих; timed — со временем). Даты сверяются строками, время — мигами: пояса у концов

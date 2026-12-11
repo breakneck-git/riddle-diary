@@ -420,6 +420,7 @@ local Diary = Widget:extend{
     name = "riddlediary",
     covers_fullscreen = true,
     on_close = nil,
+    on_exit = nil, -- the exit gesture, after the widget is closed (on_close comes at every close)
     -- riddle.controller instance (on_page, on_unlocked_followup, on_sleep, seal_open); nil: sleepy only
     controller = nil,
     -- the autosuspend plugin instance, if any: its timeout is raised while the diary is open
@@ -764,6 +765,7 @@ end
 function Diary:exit()
     logger.info("riddle: exit gesture")
     UIManager:close(self, "full")
+    if self.on_exit then self.on_exit() end
 end
 
 -- Sleep: the seal closes (the plugin locks it too), the page is wiped, pending answers and
@@ -2284,9 +2286,15 @@ end
 -- page that does not open. Nothing here waits for the network.
 
 -- the device's sources for status.collect (L1–L6 of the plan); read_file(path) -> whole file | nil — the plugin's
--- reader (main.lua); without it every file is unknown («—»)
+-- reader (main.lua); without it every file is unknown («—»). trove_facts() -> riddle.trove's freshness, with the flag
+-- trove_read only: read once for both the sync's outcome and the counts, the old sync's files are not looked at
 function Diary:statusSources()
     local read = self.read_file
+    local trove, fresh = self.trove_facts ~= nil, nil
+    if trove then
+        local ok, facts = pcall(self.trove_facts)
+        if ok then fresh = facts else logger.info("riddle: status, trove off: " .. tostring(facts)) end
+    end
     return {
         read = read,
         build = function() return read(PLUGIN_DIR .. "/" .. status.BUILD_NAME) end,
@@ -2310,10 +2318,12 @@ function Diary:statusSources()
             return u and { free_kb = u.available / 1024, total_kb = u.total / 1024 }
         end,
         sync_last = function()
+            if trove then return fresh and { at = fresh.last_at, err = fresh.err } end
             local sync = require("riddle.sync") -- the store's module: loaded with the page, not with the diary
             return sync.parse_last(read(sync.LAST_PATH))
         end,
         store = function() -- one read of the store: its meta is a string
+            if trove then return fresh end
             local s = self.store()
             return { ok_at = tonumber(s.last_ok), docs = s.docs, collections = s.collections }
         end,

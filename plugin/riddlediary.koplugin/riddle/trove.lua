@@ -3,6 +3,7 @@
 -- Страницы снимка — в форме ответа Notion API, поэтому дальше с ними работают notion_text и остальной код.
 local json = require("dkjson")
 local sqlite = require("lua-ljsqlite3/init")
+local iso = require("riddle.iso")
 local nt = require("riddle.notion_text")
 
 local trove = {}
@@ -15,6 +16,8 @@ trove.BUSY_MS = 300
 -- ответы Notion самой базе (sync_state.attempt_http), после которых её нет: закрыта от интеграции или удалена. Строки
 -- форк при этом оставляет живыми, а коллекцию не отдаёт (src/trove/notion.py, GONE_STATUSES; catalog.py)
 trove.GONE = { 403, 404 }
+-- sync_state.attempt_error прохода, который прервала остановка демона: не сбой (src/trove/notion.py, STOPPED)
+trove.STOPPED = "the sync was asked to stop"
 
 -- псевдоколлекция страниц вне баз (src/trove/db.py, PAGES)
 local PAGES = "pages"
@@ -97,6 +100,13 @@ local function each_source(conn, f)
     end)
 end
 
+-- строк не в корзине — в items = { [id источника] = 0 … }; источника нет в items — не считается
+local function count_rows(conn, items)
+  each(conn, "SELECT data_source_id, COUNT(*) FROM pages WHERE gone_at IS NULL GROUP BY data_source_id", function(row)
+    if items[row[1]] then items[row[1]] = tonumber(row[2]) end
+  end)
+end
+
 local function read_sources(conn)
   local out = { sources = {}, items = {} }
   each_source(conn, function(id, slug, source)
@@ -104,9 +114,40 @@ local function read_sources(conn)
     out.sources[#out.sources + 1] = source
     out.items[id] = 0
   end)
-  each(conn, "SELECT data_source_id, COUNT(*) FROM pages WHERE gone_at IS NULL GROUP BY data_source_id", function(row)
-    if out.items[row[1]] then out.items[row[1]] = tonumber(row[2]) end
+  count_rows(conn, out.items)
+  return out
+end
+
+-- когда коллекцию прочитали удачно, секунды эпохи | nil: позднее из проходов по правкам и полных — первый метки
+-- полного не двигает, полный не двигает его метку (src/trove/sync/write.py)
+local function read_at(state)
+  local by_edits, whole = iso.epoch(state.success_at), iso.epoch(state.full_success_at)
+  return by_edits and whole and math.max(by_edits, whole) or by_edits or whole
+end
+
+local function read_freshness(conn)
+  local out = { docs = 0, collections = 0 }
+  local items, slugs, states = {}, {}, {}
+  each_source(conn, function(id, slug)
+    items[id] = 0
+    slugs[#slugs + 1] = slug
+    if slug ~= PAGES then out.collections = out.collections + 1 end
   end)
+  count_rows(conn, items)
+  for _, n in pairs(items) do out.docs = out.docs + n end
+  each(conn, "SELECT collection, success_at, full_success_at, attempt_at, attempt_error FROM sync_state", function(row)
+    states[row[1]] = { success_at = row[2], full_success_at = row[3], attempt_at = row[4], err = row[5] }
+  end)
+  local oldest, unread = nil, false
+  for _, slug in ipairs(slugs) do
+    local state = states[slug] or {}
+    local at = read_at(state)
+    if at then oldest = math.min(oldest or at, at) else unread = true end
+    if state.err and state.err ~= trove.STOPPED and not out.err then
+      out.err, out.last_at = state.err, iso.epoch(state.attempt_at)
+    end
+  end
+  if not unread then out.ok_at = oldest end
   return out
 end
 
@@ -168,6 +209,14 @@ function R:sources()
   return in_tx(self.conn, read_sources)
 end
 
+-- свежесть базы для страницы состояния -> { ok_at — когда прочитана самая старая из коллекций (nil — не все ещё
+-- прочитаны), last_at, err — когда и чем кончилась последняя попытка первой коллекции со сбоем, docs, collections —
+-- сколько живых страниц и баз }; времена — секунды эпохи. Коллекции — те же, что в снимке. Сбой чтения — error одной
+-- строкой
+function R:freshness()
+  return in_tx(self.conn, read_freshness)
+end
+
 -- базу по пути (nil — trove.PATH) открыть, прочитать методом R, закрыть. Любой сбой — error одной строкой
 local function read_once(path, method)
   local reader, err = trove.open(path or trove.PATH)
@@ -184,6 +233,10 @@ end
 
 function trove.read_sources(path)
   return read_once(path, "sources")
+end
+
+function trove.read_freshness(path)
+  return read_once(path, "freshness")
 end
 
 return trove

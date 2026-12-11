@@ -37,6 +37,7 @@ local function fake_env(files, env)
       return true
     end,
     time = function() return env.wall or 100000 end,
+    execute = function(cmd) env.execs[#env.execs + 1] = cmd return 0 end, -- команды только записываются
   }, { __index = os })
   return fio, fos
 end
@@ -64,7 +65,7 @@ local function fake_runner()
 end
 
 -- env: token, last_ok, now (монотонные секунды), wall (os.time, иначе 100000), store_fails, tasks_source, files
--- (файлы устройства), real_store (настоящий riddle.knowledge вместо подделки)
+-- (файлы устройства), real_store (настоящий riddle.knowledge вместо подделки); env.execs — команды os.execute
 function M.load_plugin(env)
   local LOG, widgets = {}, {}
   local runner = fake_runner()
@@ -128,7 +129,7 @@ function M.load_plugin(env)
   package.loaded["riddlediary/state"] = nil
   local chunk = assert(loadfile("plugin/riddlediary.koplugin/main.lua"))
   local files = env.files or {}
-  env.opened_for_write = {}
+  env.opened_for_write, env.execs = {}, {}
   local fio, fos = fake_env(files, env)
   local gc = {}
   local function spy_gc(opt, ...)
