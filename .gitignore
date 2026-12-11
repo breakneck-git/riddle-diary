@@ -11,6 +11,7 @@ CLAUDE.md
 .claude/
 # device data, logs, keys
 *.db
+!tests/fixtures/trove/*.db
 *.sqlite3
 *.log
 *.jsonl

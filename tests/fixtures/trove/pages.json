@@ -1,0 +1,952 @@
+{
+ "sources": [
+  {
+   "object": "data_source",
+   "id": "00000000-0001-4000-8000-000000000001",
+   "title": [
+    {
+     "type": "text",
+     "text": {
+      "content": "Shopping",
+      "link": null
+     },
+     "annotations": {
+      "bold": false,
+      "italic": false,
+      "strikethrough": false,
+      "underline": false,
+      "code": false,
+      "color": "default"
+     },
+     "plain_text": "Shopping",
+     "href": null
+    }
+   ],
+   "parent": {
+    "type": "database_id",
+    "database_id": "00000000-0002-4000-8000-000000000001"
+   },
+   "database_parent": {
+    "type": "page_id",
+    "page_id": "00000000-0006-4000-8000-000000000001"
+   },
+   "properties": {
+    "Name": {
+     "id": "title",
+     "name": "Name",
+     "type": "title",
+     "title": {}
+    },
+    "Status": {
+     "id": "sSta",
+     "name": "Status",
+     "type": "status",
+     "status": {
+      "options": [
+       {
+        "id": "opt-To buy",
+        "name": "To buy",
+        "color": "default"
+       },
+       {
+        "id": "opt-Bought",
+        "name": "Bought",
+        "color": "default"
+       }
+      ],
+      "groups": [
+       {
+        "id": "grp-To-do",
+        "name": "To-do",
+        "color": "default",
+        "option_ids": [
+         "opt-To buy"
+        ]
+       },
+       {
+        "id": "grp-In progress",
+        "name": "In progress",
+        "color": "default",
+        "option_ids": []
+       },
+       {
+        "id": "grp-Complete",
+        "name": "Complete",
+        "color": "default",
+        "option_ids": [
+         "opt-Bought"
+        ]
+       }
+      ]
+     }
+    },
+    "Qty": {
+     "id": "sQty",
+     "name": "Qty",
+     "type": "number",
+     "number": {
+      "format": "number"
+     }
+    },
+    "Due": {
+     "id": "sDue",
+     "name": "Due",
+     "type": "date",
+     "date": {}
+    },
+    "Tags": {
+     "id": "sTag",
+     "name": "Tags",
+     "type": "multi_select",
+     "multi_select": {
+      "options": [
+       {
+        "id": "opt-food",
+        "name": "food",
+        "color": "default"
+       },
+       {
+        "id": "opt-home",
+        "name": "home",
+        "color": "default"
+       }
+      ]
+     }
+    },
+    "Store": {
+     "id": "sSto",
+     "name": "Store",
+     "type": "select",
+     "select": {
+      "options": [
+       {
+        "id": "opt-Corner",
+        "name": "Corner",
+        "color": "default"
+       },
+       {
+        "id": "opt-Market",
+        "name": "Market",
+        "color": "default"
+       }
+      ]
+     }
+    }
+   },
+   "created_time": "2026-12-01T10:00:00.000Z",
+   "last_edited_time": "2026-12-01T10:00:00.000Z",
+   "in_trash": false
+  },
+  {
+   "object": "data_source",
+   "id": "00000000-0001-4000-8000-000000000002",
+   "title": [
+    {
+     "type": "text",
+     "text": {
+      "content": "Tasks",
+      "link": null
+     },
+     "annotations": {
+      "bold": false,
+      "italic": false,
+      "strikethrough": false,
+      "underline": false,
+      "code": false,
+      "color": "default"
+     },
+     "plain_text": "Tasks",
+     "href": null
+    }
+   ],
+   "parent": {
+    "type": "database_id",
+    "database_id": "00000000-0002-4000-8000-000000000002"
+   },
+   "database_parent": {
+    "type": "page_id",
+    "page_id": "00000000-0006-4000-8000-000000000099"
+   },
+   "properties": {
+    "Name": {
+     "id": "title",
+     "name": "Name",
+     "type": "title",
+     "title": {}
+    },
+    "Status": {
+     "id": "tSta",
+     "name": "Status",
+     "type": "status",
+     "status": {
+      "options": [
+       {
+        "id": "opt-Open",
+        "name": "Open",
+        "color": "default"
+       },
+       {
+        "id": "opt-Done",
+        "name": "Done",
+        "color": "default"
+       }
+      ],
+      "groups": [
+       {
+        "id": "grp-To-do",
+        "name": "To-do",
+        "color": "default",
+        "option_ids": [
+         "opt-Open"
+        ]
+       },
+       {
+        "id": "grp-In progress",
+        "name": "In progress",
+        "color": "default",
+        "option_ids": []
+       },
+       {
+        "id": "grp-Complete",
+        "name": "Complete",
+        "color": "default",
+        "option_ids": [
+         "opt-Done"
+        ]
+       }
+      ]
+     }
+    },
+    "Project": {
+     "id": "tPro",
+     "name": "Project",
+     "type": "relation",
+     "relation": {
+      "data_source_id": "00000000-0001-4000-8000-000000000003",
+      "type": "single_property",
+      "single_property": {}
+     }
+    },
+    "Due": {
+     "id": "tDue",
+     "name": "Due",
+     "type": "date",
+     "date": {}
+    }
+   },
+   "created_time": "2026-12-01T10:00:00.000Z",
+   "last_edited_time": "2026-12-01T10:00:00.000Z",
+   "in_trash": false
+  },
+  {
+   "object": "data_source",
+   "id": "00000000-0001-4000-8000-000000000003",
+   "title": [
+    {
+     "type": "text",
+     "text": {
+      "content": "Projects",
+      "link": null
+     },
+     "annotations": {
+      "bold": false,
+      "italic": false,
+      "strikethrough": false,
+      "underline": false,
+      "code": false,
+      "color": "default"
+     },
+     "plain_text": "Projects",
+     "href": null
+    }
+   ],
+   "parent": {
+    "type": "database_id",
+    "database_id": "00000000-0002-4000-8000-000000000003"
+   },
+   "database_parent": {
+    "type": "workspace",
+    "workspace": true
+   },
+   "properties": {
+    "Name": {
+     "id": "title",
+     "name": "Name",
+     "type": "title",
+     "title": {}
+    },
+    "Archived": {
+     "id": "pArc",
+     "name": "Archived",
+     "type": "checkbox",
+     "checkbox": {}
+    }
+   },
+   "created_time": "2026-12-01T10:00:00.000Z",
+   "last_edited_time": "2026-12-01T10:00:00.000Z",
+   "in_trash": false
+  }
+ ],
+ "rows": {
+  "00000000-0001-4000-8000-000000000001": [
+   {
+    "object": "page",
+    "id": "00000000-0003-4000-8000-000000000001",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Milk",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Milk",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "sSta",
+      "type": "status",
+      "status": {
+       "id": "opt-To buy",
+       "name": "To buy",
+       "color": "default"
+      }
+     },
+     "Qty": {
+      "id": "sQty",
+      "type": "number",
+      "number": 2
+     },
+     "Due": {
+      "id": "sDue",
+      "type": "date",
+      "date": {
+       "start": "2026-12-03",
+       "end": null,
+       "time_zone": null
+      }
+     },
+     "Tags": {
+      "id": "sTag",
+      "type": "multi_select",
+      "multi_select": [
+       {
+        "id": "opt-food",
+        "name": "food",
+        "color": "default"
+       }
+      ]
+     },
+     "Store": {
+      "id": "sSto",
+      "type": "select",
+      "select": {
+       "id": "opt-Corner",
+       "name": "Corner",
+       "color": "default"
+      }
+     }
+    },
+    "last_edited_time": "2026-12-01T09:50:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0003-4000-8000-000000000002",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Bread",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Bread",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "sSta",
+      "type": "status",
+      "status": {
+       "id": "opt-Bought",
+       "name": "Bought",
+       "color": "default"
+      }
+     },
+     "Qty": {
+      "id": "sQty",
+      "type": "number",
+      "number": null
+     },
+     "Due": {
+      "id": "sDue",
+      "type": "date",
+      "date": null
+     },
+     "Tags": {
+      "id": "sTag",
+      "type": "multi_select",
+      "multi_select": [
+       {
+        "id": "opt-food",
+        "name": "food",
+        "color": "default"
+       }
+      ]
+     },
+     "Store": {
+      "id": "sSto",
+      "type": "select",
+      "select": null
+     }
+    },
+    "last_edited_time": "2026-12-01T09:10:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0003-4000-8000-000000000003",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Tea",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Tea",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "sSta",
+      "type": "status",
+      "status": {
+       "id": "opt-To buy",
+       "name": "To buy",
+       "color": "default"
+      }
+     },
+     "Qty": {
+      "id": "sQty",
+      "type": "number",
+      "number": null
+     },
+     "Due": {
+      "id": "sDue",
+      "type": "date",
+      "date": null
+     },
+     "Tags": {
+      "id": "sTag",
+      "type": "multi_select",
+      "multi_select": []
+     },
+     "Store": {
+      "id": "sSto",
+      "type": "select",
+      "select": {
+       "id": "opt-Market",
+       "name": "Market",
+       "color": "default"
+      }
+     }
+    },
+    "last_edited_time": "2026-12-01T09:30:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0003-4000-8000-000000000004",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Tea",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Tea",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "sSta",
+      "type": "status",
+      "status": {
+       "id": "opt-To buy",
+       "name": "To buy",
+       "color": "default"
+      }
+     },
+     "Qty": {
+      "id": "sQty",
+      "type": "number",
+      "number": 1.5
+     },
+     "Due": {
+      "id": "sDue",
+      "type": "date",
+      "date": null
+     },
+     "Tags": {
+      "id": "sTag",
+      "type": "multi_select",
+      "multi_select": [
+       {
+        "id": "opt-food",
+        "name": "food",
+        "color": "default"
+       },
+       {
+        "id": "opt-home",
+        "name": "home",
+        "color": "default"
+       }
+      ]
+     },
+     "Store": {
+      "id": "sSto",
+      "type": "select",
+      "select": null
+     }
+    },
+    "last_edited_time": "2026-12-01T09:30:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0003-4000-8000-000000000005",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Old soap",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Old soap",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "sSta",
+      "type": "status",
+      "status": {
+       "id": "opt-To buy",
+       "name": "To buy",
+       "color": "default"
+      }
+     },
+     "Qty": {
+      "id": "sQty",
+      "type": "number",
+      "number": null
+     },
+     "Due": {
+      "id": "sDue",
+      "type": "date",
+      "date": null
+     },
+     "Tags": {
+      "id": "sTag",
+      "type": "multi_select",
+      "multi_select": [
+       {
+        "id": "opt-home",
+        "name": "home",
+        "color": "default"
+       }
+      ]
+     },
+     "Store": {
+      "id": "sSto",
+      "type": "select",
+      "select": null
+     }
+    },
+    "last_edited_time": "2026-12-01T09:05:00.000Z",
+    "in_trash": true
+   }
+  ],
+  "00000000-0001-4000-8000-000000000002": [
+   {
+    "object": "page",
+    "id": "00000000-0004-4000-8000-000000000001",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Call the plumber",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Call the plumber",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "tSta",
+      "type": "status",
+      "status": {
+       "id": "opt-Open",
+       "name": "Open",
+       "color": "default"
+      }
+     },
+     "Project": {
+      "id": "tPro",
+      "type": "relation",
+      "relation": [
+       {
+        "id": "00000000-0005-4000-8000-000000000002"
+       }
+      ],
+      "has_more": false
+     },
+     "Due": {
+      "id": "tDue",
+      "type": "date",
+      "date": {
+       "start": "2026-12-02",
+       "end": null,
+       "time_zone": null
+      }
+     }
+    },
+    "last_edited_time": "2026-12-01T09:45:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0004-4000-8000-000000000002",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Pack bags",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Pack bags",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "tSta",
+      "type": "status",
+      "status": {
+       "id": "opt-Open",
+       "name": "Open",
+       "color": "default"
+      }
+     },
+     "Project": {
+      "id": "tPro",
+      "type": "relation",
+      "relation": [
+       {
+        "id": "00000000-0005-4000-8000-000000000001"
+       }
+      ],
+      "has_more": false
+     },
+     "Due": {
+      "id": "tDue",
+      "type": "date",
+      "date": null
+     }
+    },
+    "last_edited_time": "2026-12-01T09:40:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0004-4000-8000-000000000003",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Renew pass",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Renew pass",
+        "href": null
+       }
+      ]
+     },
+     "Status": {
+      "id": "tSta",
+      "type": "status",
+      "status": {
+       "id": "opt-Done",
+       "name": "Done",
+       "color": "default"
+      }
+     },
+     "Project": {
+      "id": "tPro",
+      "type": "relation",
+      "relation": [
+       {
+        "id": "00000000-0005-4000-8000-000000000001"
+       }
+      ],
+      "has_more": false
+     },
+     "Due": {
+      "id": "tDue",
+      "type": "date",
+      "date": {
+       "start": "2026-11-20",
+       "end": null,
+       "time_zone": null
+      }
+     }
+    },
+    "last_edited_time": "2026-12-01T09:15:00.000Z",
+    "in_trash": false
+   }
+  ],
+  "00000000-0001-4000-8000-000000000003": [
+   {
+    "object": "page",
+    "id": "00000000-0005-4000-8000-000000000001",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Trip",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Trip",
+        "href": null
+       }
+      ]
+     },
+     "Archived": {
+      "id": "pArc",
+      "type": "checkbox",
+      "checkbox": false
+     }
+    },
+    "last_edited_time": "2026-12-01T09:25:00.000Z",
+    "in_trash": false
+   },
+   {
+    "object": "page",
+    "id": "00000000-0005-4000-8000-000000000002",
+    "properties": {
+     "Name": {
+      "id": "title",
+      "type": "title",
+      "title": [
+       {
+        "type": "text",
+        "text": {
+         "content": "Flat",
+         "link": null
+        },
+        "annotations": {
+         "bold": false,
+         "italic": false,
+         "strikethrough": false,
+         "underline": false,
+         "code": false,
+         "color": "default"
+        },
+        "plain_text": "Flat",
+        "href": null
+       }
+      ]
+     },
+     "Archived": {
+      "id": "pArc",
+      "type": "checkbox",
+      "checkbox": false
+     }
+    },
+    "last_edited_time": "2026-12-01T09:20:00.000Z",
+    "in_trash": false
+   }
+  ]
+ },
+ "loose": [
+  {
+   "object": "page",
+   "id": "00000000-0006-4000-8000-000000000001",
+   "properties": {
+    "title": {
+     "id": "title",
+     "type": "title",
+     "title": [
+      {
+       "type": "text",
+       "text": {
+        "content": "Ideas",
+        "link": null
+       },
+       "annotations": {
+        "bold": false,
+        "italic": false,
+        "strikethrough": false,
+        "underline": false,
+        "code": false,
+        "color": "default"
+       },
+       "plain_text": "Ideas",
+       "href": null
+      }
+     ]
+    }
+   },
+   "last_edited_time": "2026-12-01T09:55:00.000Z",
+   "in_trash": false
+  },
+  {
+   "object": "page",
+   "id": "00000000-0006-4000-8000-000000000002",
+   "properties": {
+    "title": {
+     "id": "title",
+     "type": "title",
+     "title": [
+      {
+       "type": "text",
+       "text": {
+        "content": "Packing list",
+        "link": null
+       },
+       "annotations": {
+        "bold": false,
+        "italic": false,
+        "strikethrough": false,
+        "underline": false,
+        "code": false,
+        "color": "default"
+       },
+       "plain_text": "Packing list",
+       "href": null
+      }
+     ]
+    }
+   },
+   "last_edited_time": "2026-12-01T09:35:00.000Z",
+   "in_trash": false
+  }
+ ],
+ "bodies": {
+  "00000000-0003-4000-8000-000000000001": "two litres\n",
+  "00000000-0006-4000-8000-000000000001": "- paint the door\n\n- buy a lamp\n"
+ }
+}
