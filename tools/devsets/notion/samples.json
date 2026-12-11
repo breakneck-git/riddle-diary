@@ -1,0 +1,47 @@
+[
+ {
+  "file": "01_kakie_recepty_est_v_moey.png",
+  "text": "Какие рецепты есть в моей кулинарной книге?",
+  "bad": false,
+  "size": [
+   758,
+   226
+  ]
+ },
+ {
+  "file": "02_kakie_mesta_dlya_poezdok.png",
+  "text": "Какие места для поездок у меня записаны?",
+  "bad": false,
+  "size": [
+   758,
+   304
+  ]
+ },
+ {
+  "file": "03_kakie_igry_u_menya_est.png",
+  "text": "Какие игры у меня есть?",
+  "bad": false,
+  "size": [
+   758,
+   226
+  ]
+ },
+ {
+  "file": "04_chto_u_menya_v_spiske_po.png",
+  "text": "Что у меня в списке покупок?",
+  "bad": false,
+  "size": [
+   758,
+   226
+  ]
+ },
+ {
+  "file": "05_kto_u_menya_zapisan_v_pe.png",
+  "text": "Кто у меня записан в People?",
+  "bad": false,
+  "size": [
+   758,
+   226
+  ]
+ }
+]
