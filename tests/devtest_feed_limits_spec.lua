@@ -30,22 +30,28 @@ stub("libs/libkoreader-lfs", {
 local app = require("riddle.app")
 local devtest = require("riddle.devtest")
 
-local DIR = os.tmpname()
-os.remove(DIR)
-os.execute('mkdir -p "' .. DIR .. '/devsamples" "' .. DIR .. '/samples"')
-local f = io.open(DIR .. "/devsamples/a.png", "wb"); f:write("png"); f:close()
-
-local Diary = {}
-function Diary:schedule(_, fn) self.queue[#self.queue + 1] = fn end
-devtest.install(Diary, { rssKB = function() return 0 end, RIDDLE_DIR = DIR })
+-- каталог дневника с одним образцом -> путь; за собой убирает feed
+local function riddle_dir()
+  local dir = os.tmpname()
+  os.remove(dir)
+  os.execute('mkdir -p "' .. dir .. '/devsamples" "' .. dir .. '/samples"')
+  local f = io.open(dir .. "/devsamples/a.png", "wb"); f:write("png"); f:close()
+  return dir
+end
 
 local ANSWER_S = 5.5
 local REPLY = "Ответ пришёл за пять секунд."
 
--- провайдеры как на устройстве: gemini-proxy (нативный формат), за ним ключ Gemini
+-- провайдеры как на устройстве: gemini-proxy (нативный формат), за ним ключ Gemini. Временные каталог и база — свои
+-- на вызов и убираются до возврата: проверки идут уже после
 local function feed(line)
   log = {}
   local env = { clock = 0, timeouts = {} }
+  local dir, db = riddle_dir(), os.tmpname()
+  local Diary = {}
+  function Diary:schedule(_, fn) self.queue[#self.queue + 1] = fn end
+  devtest.install(Diary, { rssKB = function() return 0 end, RIDDLE_DIR = dir })
+  local memory = require("riddle.memory").open(db)
   local deps = {
     cfg = { gemini_key = "km", seal = stand.none(), providers = { { name = "gemini-proxy",
       url = "https://proxy.example.dev", model = "m", format = "gemini", proxy_auth = "pa" } } },
@@ -61,7 +67,7 @@ local function feed(line)
         return 200, json.encode({ candidates = { { content = { parts = { { text = text } } }, finishReason = "STOP" } } })
       end,
     },
-    memory = require("riddle.memory").open(os.tmpname()),
+    memory = memory,
     clock = function() return env.clock end,
     wall = function() return 1000 end,
     log = put,
@@ -78,6 +84,9 @@ local function feed(line)
     guard = guard + 1
     table.remove(d.queue, 1)()
   end
+  memory:close()
+  os.remove(db)
+  os.execute('rm -r "' .. dir .. '"')
   env.all = table.concat(log, "\n")
   return env
 end
