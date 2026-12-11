@@ -113,6 +113,14 @@ function T.test_without_flag_only_old_sync()
   t.eq(kinds(p), "sync sync sync")
 end
 
+-- ни флага, ни токена: базу Trove никто не просил читать
+function T.test_without_flag_and_token_nothing_starts()
+  local p = flagged{ files = {} }
+  p.plugin:openDiary()
+  idle(p, 61)
+  t.eq(#p.runner.jobs, 0)
+end
+
 -- контроллер, синк и классификация не расходятся: флаг читается один раз за жизнь процесса
 function T.test_flag_is_read_once_per_process()
   local p = flagged{ token = "tok", files = {} }

@@ -1289,6 +1289,7 @@ function T.test_tasks_book_from_trove_by_word_then_config()
   ctx = select(4, app.knowledge_text(env.deps)())
   os.remove(env.deps.knowledge_path)
   t.eq(ctx.collection.title, "Projects"); t.eq(ctx.why, "config")
+  t.eq(#ctx.open, 2, "строки книги из конфига")
 end
 
 -- сбой базы знаний знание из trove.db не гасит: нет только дел
