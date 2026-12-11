@@ -329,7 +329,8 @@ end
 
 local KNOWN = "МЕТКА-ЗНАНИЕ из Notion"
 
--- o: keys — файлы образцов { [путь] = текст }, rules — правила печати, answer_s — сколько идёт ответ модели
+-- o: keys — файлы образцов { [путь] = текст }, rules — правила печати, answer_s — сколько идёт ответ модели, open —
+-- печать открыта знаком A ещё до прогона
 local function sealFeed(line, o)
   o = o or {}
   local env = { keys = o.keys or {}, paths = {}, asked = {}, sent = {} }
@@ -371,6 +372,10 @@ local function sealFeed(line, o)
     local f = io.open(string.format("%s/devsamples/notion/%02d.png", dir, i), "wb"); f:write("N" .. i); f:close()
   end
   env.Diary = Diary
+  if o.open then
+    env.ctl:key_page(fig("A"))
+    t.eq(env.ctl.seal_open, true, "печать открыта до прогона")
+  end
   Diary:maybeStartTest()
   Diary:run(60 * 60 * 1000)
   env.all = table.concat(log, "\n")
@@ -452,6 +457,45 @@ function T.test_feed_stops_when_the_seal_closes()
   all_known(env, 1)
   t.eq(#lines("ERROR riddle: FEED stopped at 2/5: seal closed"), 1, env.all)
   t.eq(#lines("riddle: FEED done"), 0, env.all)
+end
+
+-- прошлый прогон оборвался и оставил печать открытой, новый testmode подан без перезапуска процесса: знаки не рисуются
+-- (первый закрыл бы её), но закрытие по простою подача видит так же
+function T.test_feed_stops_when_a_seal_left_open_closes()
+  local env = sealFeed(LINE .. " gap=90", { open = true, keys = saved("A"),
+    rules = stand.rules({ key = true, minutes = 1 }) })
+  t.eq(env.Diary.fed, 0, "ни одного события пера")
+  all_known(env, 1)
+  t.eq(#lines("ERROR riddle: FEED stopped at 2/5: seal closed"), 1, env.all)
+  t.eq(#lines("riddle: FEED done"), 0, env.all)
+end
+
+-- и голый feed=: начат при открытой печати — при закрытой не продолжается
+function T.test_plain_feed_under_an_open_seal_stops_when_it_closes()
+  local env = sealFeed("feed=5 set=notion gap=90", { open = true, keys = { [seal.KEY_PATH] = saved("A")[app.TEST_KEY_PATH] },
+    rules = stand.rules({ key = true, minutes = 1 }) })
+  all_known(env, 1)
+  t.eq(#lines("ERROR riddle: FEED stopped at 2/5: seal closed"), 1, env.all)
+end
+
+-- последнее слово строки FEED done — печать, какой её оставил прогон
+function T.test_feed_done_names_the_state_of_the_seal()
+  local owners = { [seal.KEY_PATH] = saved("A")[app.TEST_KEY_PATH] }
+  local sleeps = stand.rules({ key = true, on_sleep = true })
+  for _, c in ipairs({
+    { "locked", LINE, {}, "закрыта тем же знаком" },
+    { "open", LINE, { open = true, keys = saved("A") }, "открыта до прогона — и осталась" },
+    { "open", LINE, { rules = stand.none() }, "печати нет" },
+    { "locked", "feed=5 set=notion", { keys = owners }, "закрыта всё время" },
+    { "open", "feed=5 set=notion", { open = true, keys = owners }, "без правила on_sleep сон её не закрыл" },
+    { "locked", "feed=5 set=notion", { open = true, keys = owners, rules = sleeps }, "закрыта сном" },
+  }) do
+    local env = sealFeed(c[2], c[3])
+    local done = lines("riddle: FEED done 5 requests")
+    t.eq(#done, 1, c[4] .. "\n" .. env.all)
+    t.eq(done[1]:match(", seal (%w+)$"), c[1], c[4])
+    t.eq(env.ctl.seal_open, c[1] == "open", c[4] .. ": и на деле")
+  end
 end
 
 -- печать не открылась (в тестовом пути — образец другого знака): записи не подаются, в логе — что делать

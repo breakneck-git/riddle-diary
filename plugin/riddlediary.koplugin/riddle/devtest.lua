@@ -11,9 +11,11 @@
 --
 -- Без экрана: "feed=N gap=S full=1 new=1 offline=dns|tcp" — N образцов devsamples (или full=1:
 -- синтетика на всю страницу, отрисованная только в PNG) идут прямо в controller:on_page раз в
--- gap с; на экране ничего не рисуется и не меняется, приглашение остаётся. В конце печать
--- закрывается. Строки "riddle: FEED ..." и сводка p50/p90. set=<имя> — образцы из devsamples/<имя>/ (набор кладёт
--- tools/deploy.sh --dev из tools/devsets/<имя>/), без set — PNG корня devsamples.
+-- gap с; на экране ничего не рисуется и не меняется, приглашение остаётся. В конце — сон контроллера (печать
+-- закрывает только правило on_sleep); чем кончилось — последнее слово строки FEED done: seal locked | open. Подача,
+-- начатая при открытой печати, при закрытой не продолжается. Строки "riddle: FEED ..." и сводка p50/p90. set=<имя> —
+-- образцы из devsamples/<имя>/ (набор кладёт tools/deploy.sh --dev из tools/devsets/<имя>/), без set — PNG корня
+-- devsamples.
 -- Во всём devmode на каждый ответ закрытой печати — строка "riddle: needs_data=<true|false>" (без текста записи).
 --
 -- Карта без пальца: "rose=N" — N раз подряд роза ветров пером на странице (через feedEvent, как живой палец) →
@@ -31,8 +33,9 @@
 -- страницу "riddle: devtest seal page <имя> -> <первые слова фразы | nil>" (штрихов и PNG в логе нет).
 -- Записи без пера при открытой печати: "seal=A,A2 feed=5 set=notion" — знаки рисуются до первого, который открыл печать
 -- (образца ещё нет — A и A2 его задают, есть с прошлого раза — хватает A), затем подача feed= со всеми её ключами; в
--- конце печать закрывается тем же знаком. Порядок частей — seal=, потом feed=; set= обязателен. Печать не открылась или
--- закрылась посреди подачи (простой) — строка ERROR, остальные записи не подаются. Ключ — тестовый, как у seal=
+-- конце печать закрывается тем же знаком; была открыта ещё до прогона — знаки не рисуются, и она остаётся открытой.
+-- Порядок частей — seal=, потом feed=; set= обязателен. Печать не открылась или закрылась посреди подачи (простой) —
+-- строка ERROR, остальные записи не подаются. Ключ — тестовый, как у seal=
 -- new=1 — перед первым образцом начинается новая сессия разговора, как после паузы > 4 ч (память
 -- видит «сейчас» на 5 ч позже последней записи); история прошлой сессии цела, но в recent не идёт.
 
@@ -520,8 +523,9 @@ function devtest.install(Diary, h)
     end
 
     -- feed: PNGs straight into the controller; nothing is drawn, the screen never changes.
-    -- self.seal_sign (testSealFeed): the sign that opened the seal for this feed -- the feed stops once the seal is
-    -- closed, and the sign shuts it in the end (on_sleep alone does so only under its own rule)
+    -- A feed that begins under an open seal stops once the seal is closed, whoever opened it and whenever.
+    -- self.seal_sign (testSealFeed): the sign that opened the seal for this feed -- it shuts the seal in the end
+    -- (on_sleep alone does so only under its own rule)
     function Diary:testFeed(s)
         local ctl, sign = self.controller, self.seal_sign
         self.seal_sign = nil
@@ -536,6 +540,7 @@ function devtest.install(Diary, h)
         end
         devtest.simulateOffline(s)
         local n, gap, full = o.n, o.gap, o.full
+        local under_open = ctl.seal_open
         if o.new then
             -- штатный разрыв сессии — пауза больше memory.lua SESSION_GAP_S (4 ч): спрашиваем у памяти
             -- «сейчас» на 5 ч вперёд, она заводит сессию; реплики потом пишутся с настоящим временем
@@ -557,11 +562,12 @@ function devtest.install(Diary, h)
                 table.sort(times)
                 ctl:on_sleep()
                 if sign and ctl.seal_open then ctl:key_page(devtest.sealFigure(sign)) end
-                logger.info(string.format("riddle: FEED done %d requests p50=%d p90=%d max=%d ms, RSS KB %d -> %d, seal locked",
-                    #times, percentile(times, 0.5), percentile(times, 0.9), times[#times] or -1, rss0, rssKB()))
+                logger.info(string.format("riddle: FEED done %d requests p50=%d p90=%d max=%d ms, RSS KB %d -> %d, seal %s",
+                    #times, percentile(times, 0.5), percentile(times, 0.9), times[#times] or -1, rss0, rssKB(),
+                    ctl.seal_open and "open" or "locked"))
                 return
             end
-            if sign and not ctl.seal_open then
+            if under_open and not ctl.seal_open then
                 logger.err(string.format("riddle: FEED stopped at %d/%d: seal closed", i, n))
                 return
             end
@@ -916,7 +922,9 @@ function devtest.install(Diary, h)
             if not ctl.seal_open then
                 return refuse("seal did not open, nothing was fed (" .. ctl.key_path .. " may hold another sign: remove it)")
             end
-            self.seal_sign = name -- nil: no page was drawn, the seal was open before the run (there is none) -- it stays so
+            -- nil: no page was drawn, the seal was open before the run (there is none, or a run that was cut short left it
+            -- so): the feed leaves it open in the end and watches it like any other
+            self.seal_sign = name
             self:testFeed(s)
         end)
     end
