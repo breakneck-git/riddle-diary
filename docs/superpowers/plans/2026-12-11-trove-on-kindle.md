@@ -381,7 +381,7 @@ function T.test_classify_result_saved_by_parent() -- runner:done({ text = …}) 
 - Produces:
   - `daemon.SCRIPT`, `daemon.CHECK_S = 60`, `daemon.STOP_S = 45`, `daemon.OUT = "/var/tmp/riddle-trove.log"`
   - `daemon.new{ exec = os.execute, exists = fn(path), clock = fn, log = fn } -> D`
-  - `D:ensure(why)` — `why`: `"open" | "idle" | "resume"`; `D:stop()`
+  - `D:ensure(why)` — `why`: `"open" | "resume" | "watch"`; `D:watch(schedule)`, `D:unwatch()`; `D:stop()`
   - `R:freshness() -> { ok_at, last_at, err, docs, collections }` — секунды эпохи; `pages` в `collections` не считается
   - `Diary.on_exit` — колбэк `main.lua`, зовёт только `Diary:exit`
 
@@ -389,7 +389,10 @@ function T.test_classify_result_saved_by_parent() -- runner:done({ text = …}) 
 - Одна команда и проверяет, и поднимает: `run.sh daemon` при живом демоне сразу выходит с `already running`
   (T/kindle/run.sh:203, та же `running()`, что у `status`). Отдельный `status` не нужен: чтение его вывода ждало бы.
   Команда: `sh <SCRIPT> daemon </dev/null >/var/tmp/riddle-trove.log 2>&1 &`.
-- `"idle"` — не чаще раза в `CHECK_S`; `"open"` и `"resume"` — всегда. Нет файла `SCRIPT` — ничего.
+- Каждый `ensure` проверяет, паузы нет. Пока дневник открыт — `D:watch(schedule)`: проверка `"watch"` раз в `CHECK_S` по
+  таймеру интерфейса, `D:unwatch()` при закрытии. Нет файла `SCRIPT` — ничего. (Было: `"idle"` из простоя виджета. Приёмка
+  на Kindle: после подачи последняя реплика стоит до касания, `Diary:maybeIdle` при `self.answer` выходит сразу, и убитый
+  демон не поднимался.)
 - `stop` ждёт конца демона до 40 с (run.sh:255-260), поэтому тоже в фоне. PID-файл страж удаляет последним, после итоговых
   строк лога (форк e907e3c): `stop; daemon` подряд не кладёт старые итоги в новый лог. Открытие раньше чем через `STOP_S` после `stop` —
   одной фоновой цепочкой `sh <SCRIPT> stop; sh <SCRIPT> daemon`: иначе `daemon` ответит `already running` про уходящий процесс.
@@ -402,7 +405,7 @@ function T.test_classify_result_saved_by_parent() -- runner:done({ text = …}) 
   вид прохода, источников, упало, запросов, секунд, «прерван» при стопе; строка `once()` сливается с ней. `daemon.log`
   обнуляется только при старте, проход раз в 5 минут — 288 строк в сутки: рост лога ограничить (решение — в брифе среза).
 - С флагом `statusSources.store` и `sync_last` отдают эти числа; строки страницы (P/riddle/status.lua:217-225) не меняются.
-- `maybeSync` с флагом и без зовёт `D:ensure("idle")`: демон нужен и для записи.
+- Демон проверяется с флагом и без: он нужен и для записи. `maybeSync` его не трогает.
 - Лог: `riddle: trove daemon check (<why>) in <N> ms`, `riddle: trove daemon stop`.
 
 - [ ] **Step 1: Падающие тесты**
@@ -450,8 +453,8 @@ function T.test_status_shows_trove_freshness() -- «Синхронизация: 
 
 **Критерий:** ни одного вызова `exec` без `&` в конце; перезапуск KOReader демон не гасит.
 **Тестер на Kindle:** 1) открыть дневник → `run.sh status` через 15 с: `running: pid`. 2) `kill -9` процесса из строки
-`started: pid` в `daemon.log` → вопрос по данным Notion получает ответ; после следующего простоя (≥ 60 с) `status` —
-`running` с другим pid. 3) Выйти жестом → через 45 с `not running`. 4) Выйти и открыть за 5 с → через 60 с `running`.
+`started: pid` в `daemon.log` → вопрос по данным Notion получает ответ; не позже чем через 60 с, без касаний пера, `status` —
+`running` с другим pid, в crash.log `trove daemon check (watch)`. 3) Выйти жестом → через 45 с `not running`. 4) Выйти и открыть за 5 с → через 60 с `running`.
 5) Сон 2 минуты, пробуждение → `running`. 6) Час с открытым дневником: заряд до и после, `VmHWM`, `MemFree` из `run.sh status`,
 в `dmesg` нет `Out of memory`. 7) Задержка интерфейса: `riddle: trove daemon check (open) in N ms`.
 

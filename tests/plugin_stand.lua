@@ -75,8 +75,12 @@ function M.load_plugin(env)
     for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
     LOG[#LOG + 1] = table.concat(parts, " ")
   end
-  local ui = { queue = {}, restarts = 0 }
-  function ui:scheduleIn(_, fn) self.queue[#self.queue + 1] = fn end
+  -- timers: каждая постановка с её задержкой { s, fn } — queue её не помнит
+  local ui = { queue = {}, timers = {}, restarts = 0 }
+  function ui:scheduleIn(s, fn)
+    self.queue[#self.queue + 1] = fn
+    self.timers[#self.timers + 1] = { s = s, fn = fn }
+  end
   function ui:restartKOReader() self.restarts = self.restarts + 1 end
   function ui:nextTick() end
   function ui:show() end

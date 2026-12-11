@@ -30,22 +30,46 @@ function T.test_open_starts_in_background()
   t.eq(log[1], "riddle: trove daemon check (open) in 0 ms")
 end
 
-function T.test_idle_once_a_minute()
-  fresh()
-  D:ensure("open"); D:ensure("idle")
-  t.eq(#execs, 1)
-  now = now + 59
-  D:ensure("idle")
-  t.eq(#execs, 1)
-  now = now + 1
-  D:ensure("idle")
-  t.eq(#execs, 2)
+-- таймер интерфейса: каждая постановка — { s, fn }; fire() проходит то, что стоит сейчас
+local timers
+
+local function schedule(s, fn) timers[#timers + 1] = { s = s, fn = fn } end
+
+local function fire()
+  local due = timers
+  timers = {}
+  for _, x in ipairs(due) do x.fn() end
 end
 
--- пробуждение и открытие минуты не ждут
+-- пока дневник открыт, демон проверяется раз в CHECK_S, что бы ни было на экране: простой может не наступить
+-- (последняя реплика стоит до касания)
+function T.test_watch_checks_every_minute_until_unwatched()
+  fresh(); timers = {}
+  D:watch(schedule)
+  t.eq(#execs, 0, "открытие проверяет само")
+  t.eq(#timers, 1); t.eq(timers[1].s, daemon.CHECK_S)
+  fire()
+  t.eq(#execs, 1); t.ok(call(execs[1], "daemon") and execs[1]:match("&%s*$"), execs[1])
+  t.eq(log[1], "riddle: trove daemon check (watch) in 0 ms")
+  fire()
+  t.eq(#execs, 2, "и через минуту ещё")
+  D:unwatch()
+  fire()
+  t.eq(#execs, 2); t.eq(#timers, 0, "закрыт: таймер не ставится снова")
+end
+
+-- открыт снова: прежняя цепочка таймеров гаснет, проверка остаётся одна в минуту
+function T.test_watch_again_keeps_one_chain()
+  fresh(); timers = {}
+  D:watch(schedule); D:watch(schedule)
+  fire()
+  t.eq(#execs, 1); t.eq(#timers, 1)
+end
+
+-- проверки друг друга не ждут: run.sh при живом демоне сразу выходит
 function T.test_resume_and_open_are_not_paced()
   fresh()
-  D:ensure("idle"); D:ensure("resume"); D:ensure("open")
+  D:ensure("watch"); D:ensure("resume"); D:ensure("open")
   t.eq(#execs, 3)
 end
 
@@ -84,8 +108,10 @@ end
 function T.test_no_script_no_exec()
   fresh()
   script = false
-  D:ensure("open"); D:ensure("idle"); D:ensure("resume"); D:stop()
+  timers = {}
+  D:ensure("open"); D:ensure("watch"); D:ensure("resume"); D:stop(); D:watch(schedule)
   t.eq(#execs, 0)
+  t.eq(#timers, 0, "демона нет: и следить не за чем")
   t.eq(#log, 0)
 end
 
