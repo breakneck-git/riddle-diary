@@ -62,6 +62,33 @@ local function kinds(p)
   return table.concat(out, " ")
 end
 
+-- задание раннера, выполненное с подделкой цепочки моделей: reply — ответ remote_fn. -> payload, вызов цепочки
+local function run_job(job, reply)
+  local real_app, call = package.loaded["riddle.app"], nil
+  package.loaded["riddle.app"] = { chain = function()
+    return {
+      mask = function(s) return (s:gsub("KEY", "***")) end,
+      remote_fn = function(_, messages, want_json, opts)
+        call = { messages = messages, want_json = want_json, opts = opts }
+        return function() return reply end
+      end,
+    }
+  end }
+  local ok, out = pcall(job.fn)
+  package.loaded["riddle.app"] = real_app
+  t.ok(ok, tostring(out))
+  return out, call
+end
+
+-- f(wifi) с подделкой NetworkMgr KOReader: wifi.on — модуль включён, wifi.up — есть адрес
+local function with_wifi(wifi, f)
+  package.loaded["ui/network/manager"] = { isWifiOn = function() return wifi.on end,
+    isConnected = function() return wifi.up end }
+  local ok, err = pcall(f, wifi)
+  package.loaded["ui/network/manager"] = nil
+  if not ok then error(err, 0) end
+end
+
 local T = {}
 
 function T.test_flag_stops_old_sync()
@@ -158,6 +185,52 @@ function T.test_classify_failure_is_deferred()
   end
 end
 
+-- сети нет: задание не запускается и проверку не тратит, с сетью — при ближайшем простое
+function T.test_no_network_starts_nothing_until_it_is_back()
+  for _, up in ipairs({ { on = false, up = false }, { on = true, up = false } }) do
+    with_wifi(up, function(wifi)
+      local p = flagged{}
+      p.plugin:openDiary()
+      idle(p, 61)
+      t.eq(#p.runner.jobs, 0)
+      wifi.on, wifi.up = true, true
+      idle(p, 1)
+      t.eq(kinds(p), "classify")
+      t.eq(meta("cls_fail"), nil)
+    end)
+  end
+end
+
+-- адрес есть, а сеть молчит: сбой посреди задания сетевой — метки нет, следующая проверка спрашивает снова
+function T.test_network_failure_is_not_a_model_failure()
+  for _, err in ipairs({ "gemini: offline", "gemini: dns: timeout" }) do
+    local p = flagged{}
+    p.plugin:openDiary()
+    p.runner:done((run_job(p.runner.jobs[1], { err = err, logs = { "llm " .. err } })))
+    t.eq(meta("cls_fail"), nil, err)
+    t.eq(count(p.LOG, "llm " .. err), 1, "причина — в логе")
+    idle(p, 61)
+    t.eq(kinds(p), "classify classify", err)
+  end
+end
+
+-- модель ответила отказом или мусором: метка, повтор той же схемы — не раньше RETRY_S
+function T.test_model_failure_waits_retry_s()
+  for name, reply in pairs({ ["отказ"] = { err = "gemini: http 503", logs = {} },
+                             ["мусор"] = { result = { text = "не знаю" }, logs = {} } }) do
+    local p = flagged{}
+    p.plugin:openDiary()
+    p.runner:done((run_job(p.runner.jobs[1], reply)))
+    t.ok(meta("cls_fail"), name)
+    p.env.wall = 100000 + classes.RETRY_S - 1
+    idle(p, 61)
+    t.eq(#p.runner.jobs, 1, name)
+    p.env.wall = 100000 + classes.RETRY_S
+    idle(p, 61)
+    t.eq(#p.runner.jobs, 2, name)
+  end
+end
+
 -- ответ вытеснил классификацию: это не сбой модели, спросить снова при следующем простое
 function T.test_preempted_classify_is_asked_again()
   local p = flagged{}
@@ -217,21 +290,8 @@ function T.test_child_asks_the_chain_and_writes_nothing()
   local p = flagged{}
   p.plugin:openDiary()
   t.eq(#p.runner.jobs, 1, "задание есть")
-  local real_app, call = package.loaded["riddle.app"], nil
-  package.loaded["riddle.app"] = { chain = function()
-    return {
-      mask = function(s) return (s:gsub("KEY", "***")) end,
-      remote_fn = function(_, messages, want_json, opts)
-        call = { messages = messages, want_json = want_json, opts = opts }
-        return function()
-          return { result = { text = '{"collections":[{"c":"c2","tasks":true}],"pick":"c2"}' }, logs = { "llm KEY" } }
-        end
-      end,
-    }
-  end }
-  local ok, out = pcall(p.runner.jobs[1].fn)
-  package.loaded["riddle.app"] = real_app
-  t.ok(ok, tostring(out))
+  local out, call = run_job(p.runner.jobs[1], {
+    result = { text = '{"collections":[{"c":"c2","tasks":true}],"pick":"c2"}' }, logs = { "llm KEY" } })
   t.eq(out.res.pick_id, TASKS)
   t.eq(out.logs[1], "llm ***")
   t.eq(type(out.ms), "number")

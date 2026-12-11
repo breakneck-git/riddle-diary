@@ -43,18 +43,18 @@ function classes.state(K, schemas, now)
 end
 
 -- спросить модель; chat(messages) -> text | nil, err, logs (строки уже через mask цепочки); clock — секунды.
--- -> { rules_by_id, pick_id } | nil (сбой, ошибка chat — тоже), logs, ms
+-- -> { rules_by_id, pick_id } | nil (сбой, ошибка chat — тоже), logs, ms, причина сбоя chat как есть (без маски) | nil
 function classes.ask(chat, schemas, clock)
   local t0 = clock()
-  local ok, text, _, lines = pcall(chat, classify.messages(schemas))
+  local ok, text, err, lines = pcall(chat, classify.messages(schemas))
   local ms = math.floor((clock() - t0) * 1000 + 0.5)
-  if not ok then text, lines = nil, nil end
+  if not ok then text, err, lines = nil, text, nil end
   local logs = {}
   for i, line in ipairs(type(lines) == "table" and lines or {}) do
     if i > classes.MAX_LOGS then break end
     logs[i] = tostring(line):sub(1, classes.MAX_LOG_CHARS)
   end
-  return (classify.parse(text, schemas)), logs, ms
+  return (classify.parse(text, schemas)), logs, ms, err
 end
 
 -- итог ask: удача — правила, выбор и хэш одной транзакцией (обрыв не оставляет смеси); res = nil — метка сбоя

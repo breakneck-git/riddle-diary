@@ -323,12 +323,17 @@ local function readSchemas()
 end
 
 -- the classification's end, in the parent, the store's only writer here. Preempted by an answer ("cancelled"): the
--- model has not failed, the next check asks again. Anything else without rules is a failure (classes.RETRY_S)
+-- model has not failed, the next check asks again; nor has it when the network was silent (p.offline). Anything else
+-- without rules is a failure (classes.RETRY_S)
 local function saveClasses(hash, p, jerr)
     if jerr == "cancelled" then return end
     local classes = require("riddle.classes")
     local res = p and p.res
     for _, line in ipairs(p and p.logs or {}) do logger.info(line) end
+    if p and p.offline then
+        logger.info("riddle: classify put off, no network")
+        return
+    end
     if jerr then logger.warn("riddle: classify job failed:", jerr) end
     local candidates = 0
     for _, r in pairs(res and res.rules_by_id or {}) do
@@ -353,6 +358,8 @@ local function maybeClassify(why)
         if state.cls_checked and now_s - state.cls_checked < SYNC_CHECK_S then return end
         local runner = getRunner()
         if not runner or runner:busy() then return end
+        local net = require("riddle.net")
+        if net.state() ~= "up" then return end -- the check is not spent: with a link the next idle asks
         state.cls_checked = now_s
         local classes = require("riddle.classes")
         local schemas = readSchemas()
@@ -363,8 +370,8 @@ local function maybeClassify(why)
         end)
         if st.name ~= "due" then return end
         local started, serr = runner:start("classify", function()
-            local res, logs, ms = classes.ask(askModels, schemas, monotonic_s)
-            return { res = res, logs = logs, ms = ms }
+            local res, logs, ms, cerr = classes.ask(askModels, schemas, monotonic_s)
+            return { res = res, logs = logs, ms = ms, offline = net.fail_kind(cerr) == "offline" }
         end, {
             timeout_s = CLASSIFY_TIMEOUT_S,
             on_done = function(p, jerr) saveClasses(st.hash, p, jerr) end,

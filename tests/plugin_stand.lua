@@ -36,7 +36,7 @@ local function fake_env(files, env)
       files[to], files[from] = files[from], nil
       return true
     end,
-    time = function() return 100000 end,
+    time = function() return env.wall or 100000 end,
   }, { __index = os })
   return fio, fos
 end
@@ -63,8 +63,8 @@ local function fake_runner()
   return r
 end
 
--- env: token, last_ok, now (монотонные секунды), store_fails, tasks_source, files (файлы устройства), real_store
--- (настоящий riddle.knowledge вместо подделки)
+-- env: token, last_ok, now (монотонные секунды), wall (os.time, иначе 100000), store_fails, tasks_source, files
+-- (файлы устройства), real_store (настоящий riddle.knowledge вместо подделки)
 function M.load_plugin(env)
   local LOG, widgets = {}, {}
   local runner = fake_runner()
